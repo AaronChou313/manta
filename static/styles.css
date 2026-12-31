@@ -343,3 +343,23 @@ button { cursor: pointer; border: none; background: transparent; }
   .profile-card { min-width:0; overflow-wrap:anywhere; }
   .profile-actions button { min-height:40px; }
 }
+
+.profile-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); align-items:start; }
+.pf-row { gap:5px; border-radius:23px; padding:14px 19px; }
+.pf-row.active { box-shadow:inset 3px 0 var(--accent); }
+.pf-line { display:flex; align-items:center; gap:9px; min-height:32px; }
+.pf-line strong { font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+.pf-line small { color:var(--text-dim); }
+.active .pf-line small { color:#83bcff; }
+.pf-row progress { accent-color:var(--accent); width:100%; height:6px; }
+.pf-sort { background:var(--surface); border:0; color:var(--text); border-radius:24px; padding:9px; }
+.pf-menu { margin:0; position:fixed; inset:auto; padding:7px; width:188px; background:var(--surface); border:1px solid var(--border); border-radius:18px; box-shadow:0 14px 42px #0006; }
+.pf-menu button,.pf-menu a,.pf-import button { display:block; text-align:left; font:inherit; width:100%; background:transparent; border:0; border-radius:12px; color:var(--text); padding:12px 15px; text-decoration:none; cursor:pointer; }
+.pf-menu .danger { color:var(--bad); }
+.pf-menu :is(button,a):hover,.pf-import button:hover { background:var(--accent-soft); }
+.pf-import { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:18px 0; }
+.pf-import button { background:var(--surface); font-weight:600; }
+.pf-import small { display:block; color:var(--text-dim); margin-top:4px; font-weight:400; }
+.modal-backdrop:has(#pfText) { justify-content:flex-end; padding:0; }
+.modal-box:has(#pfText) { margin-left:auto; height:100dvh; max-height:100dvh; border-radius:22px 0 0 22px; max-width:650px; }
+@media(max-width:600px) { .modal-box:has(#pfText) { border-radius:0; } .pf-row { padding:12px 14px; } }

@@ -36,7 +36,7 @@ DELAY_SEM = asyncio.Semaphore(5)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     telemetry.start()
-    task = None if portable.controller else asyncio.create_task(profiles.scheduled(LOCK))
+    task = None if portable.controller and not profiles.external_library() else asyncio.create_task(profiles.scheduled(LOCK))
     try:
         yield
     finally:
@@ -52,7 +52,7 @@ app = FastAPI(title="Mihomo Web", docs_url=None, redoc_url=None, openapi_url=Non
 profiles.STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 @app.middleware("http")
 async def protect(request: Request, call_next):
-    if portable.controller and request.url.path.startswith("/api/profiles") and (request.url.path != "/api/profiles" or request.method != "GET"):
+    if portable.controller and not profiles.external_library() and request.url.path.startswith("/api/profiles") and (request.url.path != "/api/profiles" or request.method != "GET"):
         return Response(status_code=403)
     host = request.headers.get("host", "")
     local = request.client.host == "127.0.0.1" and host in (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
@@ -100,7 +100,7 @@ class ProfileCreate(BaseModel):
     name: str = Field(default="", max_length=120)
     url: str | None = Field(default=None, max_length=4096)
     text: str | None = Field(default=None, max_length=3_000_000)
-    interval: int | None = Field(default=None, ge=0, le=720)
+    interval: float | None = Field(default=None, ge=0, le=720)
     overrides: list[str] | None = Field(default=None, max_length=1024)
 
 
@@ -108,7 +108,7 @@ class ProfileUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     url: str | None = Field(default=None, max_length=4096)
     text: str | None = Field(default=None, max_length=3_000_000)
-    interval: int | None = Field(default=None, ge=0, le=720)
+    interval: float | None = Field(default=None, ge=0, le=720)
     overrides: list[str] | None = Field(default=None, max_length=1024)
 
 
@@ -401,12 +401,13 @@ async def manage_attached(body: AttachedAction):
         raise HTTPException(403, "外部配置管理未启用")
     async with LOCK:
         try:
+            if profiles.external_library() and attached.selection():
+                raise HTTPException(409, "请先切回系统配置")
             with attached.edit_lock(body.action):
                 staged = await asyncio.to_thread(attached.prepare, body.action, body.version, body.text)
                 if isinstance(staged, Path):
                     async def reload_config(source):
-                        await broker.request("PUT", "/configs?force=true", timeout=30,
-                                             json={"path": str(source)})
+                        await attached.reload_core(source)
                     try:
                         await reload_config(staged)
                         attached.write(path.with_suffix(".previous"), path.read_bytes())
@@ -428,6 +429,12 @@ async def manage_attached(body: AttachedAction):
 
 @app.get("/api/profiles")
 async def api_list_profiles():
+    if profiles.external_library():
+        lib = profiles.list_profiles()
+        lib["system"] = os.getenv("MANTA_SYSTEM_NAME", "系统配置")
+        if not lib["active"]:
+            lib["managed"] = await asyncio.to_thread(attached.status)
+        return lib
     if portable.controller:
         data = await broker.request("GET", "/providers/proxies")
         return {"external": True, "managed": await asyncio.to_thread(attached.status), "providers": [
@@ -443,6 +450,11 @@ async def api_get_profile(pid: str):
     if not row:
         raise HTTPException(404, "配置不存在")
     return {**profiles.summarize_profile(pid, row, data.get("active")), "source": row.get("source", "")}
+
+
+@app.get("/api/profiles/{pid}/compare")
+async def api_compare(pid: str):
+    return await asyncio.to_thread(profiles.compare_rules, pid)
 
 
 @app.get("/api/profiles/{pid}/download")

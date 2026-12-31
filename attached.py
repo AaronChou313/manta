@@ -109,3 +109,99 @@ def prepare(action, version, text):
     except Exception:
         staged.unlink(missing_ok=True)
         raise
+
+
+def library_enabled():
+    return config() is not None and os.getenv("MANTA_LIBRARY") == "1"
+
+
+def selection():
+    return yaml.safe_load(config().read_bytes()).get("x-manta-selection")
+
+
+def candidate(path, pid, source):
+    """Use only outbound policy from a library item. Keep the host network intact."""
+    if __package__:
+        from . import daemon
+    else:
+        import daemon
+    current = path.read_bytes()
+    base = path.with_suffix(".system")
+    if yaml.safe_load(current).get("x-manta-selection"):
+        current = base.read_bytes()
+    if pid is None:
+        return current
+    doc = yaml.safe_load(current)
+    processed = daemon.normalize(source, path.parent, "")
+    keys = ("proxies", "proxy-groups", "proxy-providers", "rule-providers")
+    for key in keys:
+        doc.pop(key, None)
+        if key in processed:
+            doc[key] = processed[key]
+    prefix = []
+    if os.getenv("MANTA_KEEP_DIRECT") == "1":
+        for rule in doc["rules"][len(doc.get("x-manta-priority", [])):]:
+            if "DIRECT" not in rule.split(",")[2:]:
+                break
+            prefix.append(rule)
+    doc.pop("x-manta-priority", None)
+    doc["rules"] = prefix + processed["rules"]
+    doc["x-manta-selection"] = pid
+    return yaml.safe_dump(doc, allow_unicode=True, sort_keys=False).encode()
+
+
+def stage_profile(path, pid, source):
+    raw = candidate(path, pid, source)
+    staged = path.with_suffix(".library.yaml")
+    write(staged, raw)
+    try:
+        subprocess.run([os.getenv("MANTA_BINARY", "mihomo"), "-d", str(path.parent),
+                        "-f", str(staged), "-t"], check=True, timeout=60,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return staged
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+async def reload_core(path):
+    import asyncio
+    import json
+    if __package__:
+        from . import broker
+    else:
+        import broker
+    await broker.request("PUT", "/configs?force=true", timeout=30, json={"path": str(path)})
+    command = os.getenv("MANTA_AFTER_LOAD")
+    if command:
+        await asyncio.to_thread(subprocess.run, json.loads(command), check=True, timeout=15,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+async def switch(pid, source, apply):
+    import asyncio
+    from fastapi import HTTPException
+    path = config()
+    try:
+        with edit_lock("switch"):
+            staged = await asyncio.to_thread(stage_profile, path, pid, source)
+            try:
+                if not apply:
+                    return
+                if pid and not selection():
+                    write(path.with_suffix(".system"), path.read_bytes())
+                try:
+                    await reload_core(staged)
+                    staged.replace(path)
+                except Exception:
+                    try:
+                        await reload_core(path)
+                    except Exception:
+                        raise HTTPException(503, "回滚失败，请检查系统内核") from None
+                    raise HTTPException(409, "加载失败，已恢复原配置") from None
+            finally:
+                staged.unlink(missing_ok=True)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(409, "配置校验失败或刷新任务正在运行") from None

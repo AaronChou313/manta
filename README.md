@@ -16,7 +16,7 @@ Run a local Mihomo instance or connect to an existing controller from a browser.
 
 ## 配置与更新
 
-独立托管模式支持编辑完整 YAML 原文、按小时更新（1–720，0 关闭），保留最近五次变更。优先规则每行一条，下载后置于上游规则之前。恢复历史会还原原文和优先规则，保留当前订阅地址并暂停自动更新。监听端口、密钥及网络开关由管理器控制。
+独立托管模式支持编辑完整 YAML 原文、按分钟更新（1–43200，可关闭），保留最近五次变更。优先规则每行一条，下载后置于上游规则之前。恢复历史会还原原文和优先规则，保留当前订阅地址并暂停自动更新。监听端口、密钥及网络开关由管理器控制。
 
 `--desktop-proxy` 开放 Windows 用户代理、macOS 当前网络服务或 GNOME 代理开关。`--manage-tun` 仅为已有相应权限的内核开放 TUN 开关，初始关闭，不自动提权或安装驱动。不要以管理员身份运行面板。切换网络前保留独立救援通道。
 
@@ -124,3 +124,9 @@ uv pip install --python .venv/bin/python -r requirements.txt
 Unix 编辑时独占 config.lock，定时任务与刷新脚本应使用同一个 flock。Windows 请避免其他写入器并发修改配置。
 
 打包版刷新钩子需要 Python，可用 MANTA_PYTHON 指定。MANTA_PRIORITY=1 仅用于支持优先规则的钩子。刷新时忽略远端 x-manta-priority，从本地旧配置读取该字段并前置到新规则一次。
+
+## 多配置与外部配置库
+
+在「配置」用 ＋ 添加订阅链接、二维码图片、YAML 文件或自定义配置。二维码图片由随包的 [jsQR 1.4.0](https://github.com/cozmo/jsQR)（Apache-2.0）在浏览器本地解码，仅识别 HTTP(S) 订阅。点击卡片切换，右键或点击 ••• 编辑、扩展规则、复制、导出及对比。远程订阅按分钟设置自动更新，手动副本不关联原链接。配置原文和导出文件可能包含凭据。
+
+外部接管默认保持只读。在已指定 MANTA_CONFIG 和 MANTA_BINARY 的可信管理环境，可设置 MANTA_LIBRARY=1 开启多配置。MANTA_SYSTEM_NAME 设置系统卡片名称，MANTA_KEEP_DIRECT=1 保留系统前导直连规则。MANTA_AFTER_LOAD 可选，值为固定的 JSON 命令参数数组，成功加载和回滚后执行，不经过 shell。只导入可信来源。外部模式仅替换代理、代理组、提供方和规则，系统网络参数保留。首次切出保存同目录的 .system 快照，切回时恢复。若原服务有定时写入器，必须在同一把 config.lock 下检查 x-manta-selection，非空时跳过写入。禁用前先切回系统配置。不要把管理接口暴露在公网。

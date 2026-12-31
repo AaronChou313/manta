@@ -17,9 +17,9 @@ import yaml
 from fastapi import HTTPException
 
 if __package__:
-    from . import broker
+    from . import broker, attached, portable
 else:
-    import broker
+    import broker, attached, portable
 
 STATE_DIR = Path(os.getenv("MIHOMO_WEB_STATE", "~/.config/mihomo-web")).expanduser()
 LIBRARY_PATH = STATE_DIR / "profiles.json"
@@ -36,6 +36,10 @@ def private_host(host):
         return False
 
 
+def external_library():
+    return bool(portable.controller and attached.library_enabled())
+
+
 def _ensure_library() -> None:
     STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -47,6 +51,8 @@ def load_library() -> dict[str, Any]:
     try:
         data = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("items"), dict):
+            if external_library():
+                data["active"] = attached.selection()
             return data
     except (OSError, ValueError):
         raise HTTPException(500, "无法读取配置库，已停止写入") from None
@@ -100,7 +106,7 @@ async def download_subscription(url: str) -> tuple[str, dict[str, Any]]:
                 return resp.text, parse_userinfo(resp.headers.get("subscription-userinfo"))
             except httpx.HTTPError:
                 pass
-        raise HTTPException(502, "订阅下载失败，请检查地址和网络") from exc
+        raise HTTPException(502, "订阅下载失败，请检查地址和网络") from None
 
 
 def parse_yaml_config(text: str) -> dict[str, Any]:
@@ -132,6 +138,7 @@ def summarize_profile(pid: str, row: dict[str, Any], active_id: str | None) -> d
         "active": pid == active_id,
         "updated": row.get("updated") or 0,
         "usage": usage,
+        "size": len(row.get("source", "").encode()),
         "counts": counts,
         "interval": row.get("interval", 0),
         "overrides": row.get("overrides", []),
@@ -145,11 +152,16 @@ def list_profiles() -> dict[str, Any]:
     active = data.get("active")
     items = [summarize_profile(pid, row, active) for pid, row in data["items"].items()]
     items.sort(key=lambda x: (not x["active"], -(x["updated"] or 0)))
+    for item in items:
+        item.pop("url", None)
     return {"active": active, "items": items}
 
 
-async def validate_and_apply(text: str, apply_now: bool) -> dict[str, Any]:
+async def validate_and_apply(text: str, apply_now: bool, pid="preview") -> dict[str, Any]:
     parsed = parse_yaml_config(text)
+    if external_library():
+        await attached.switch(pid, parsed, apply_now)
+        return parsed
     await broker.engine_validate(parsed)
     if apply_now:
         await broker.engine_control("apply", parsed)
@@ -172,7 +184,7 @@ async def replace_source(data, pid, source, overrides):
     before = row.get("overrides", [])
     if (source, overrides) == (row["source"], before):
         return False
-    await validate_and_apply(effective(source, overrides), data.get("active") == pid)
+    await validate_and_apply(effective(source, overrides), data.get("active") == pid, pid)
     old = dict(source=row["source"], overrides=before, updated=row["updated"])
     row.update(source=source, overrides=overrides, history=[old] + row.get("history", [])[:4])
     return True
@@ -231,7 +243,7 @@ async def create_profile(name: str, url: str | None, text: str | None, interval=
     label = (name or "").strip() or (urlsplit(clean_url).hostname if clean_url else f"配置 {len(data['items']) + 1}")
     data["items"][pid] = {
         "name": label,
-        "interval": interval or 0, "overrides": overrides or [],
+        "interval": (interval or 0) if clean_url else 0, "overrides": overrides or [],
         "source": source,
         "url": clean_url,
         "usage": usage,
@@ -266,12 +278,34 @@ async def update_profile(pid: str, name: str | None, url: str | None, text: str 
     return summarize_profile(pid, row, data.get("active"))
 
 
+def compare_rules(pid):
+    data = load_library()
+
+    def rules(key):
+        if key is None:
+            return attached.status()["rules"] if external_library() else []
+        row = data["items"].get(key)
+        if not row:
+            raise HTTPException(404, "配置不存在")
+        return row.get("overrides", []) + (parse_yaml_config(row["source"]).get("rules") or [])
+
+    import difflib
+    previous, target = rules(data.get("active")), rules(pid)
+    changes = list(difflib.unified_diff(previous, target, "当前配置", "目标配置",
+                                        n=1, lineterm=""))
+    return {"before": len(previous), "after": len(target), "diff": changes[:300],
+            "truncated": len(changes) > 300}
+
+
 async def activate_profile(pid: str) -> dict[str, Any]:
+    if external_library() and pid == "system":
+        await attached.switch(None, None, True)
+        return {"ok": True, "active": None}
     data = load_library()
     row = data["items"].get(pid)
     if not row:
         raise HTTPException(404, "配置不存在")
-    await validate_and_apply(effective(row["source"], row.get("overrides")), apply_now=True)
+    await validate_and_apply(effective(row["source"], row.get("overrides")), apply_now=True, pid=pid)
     data["active"] = pid
     save_library(data)
     return {"ok": True, "active": pid}

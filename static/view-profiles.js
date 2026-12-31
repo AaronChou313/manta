@@ -11,8 +11,11 @@
       <div class="form-field"><label>完整 YAML · 更新订阅会替换原文</label><textarea id="pfText" rows="10" spellcheck="false" placeholder="粘贴标准 Clash / Mihomo YAML…"></textarea></div>
       <div class="form-field"><label>优先规则 · 每行一条，订阅更新后保留</label>
         <textarea id="pfRules" rows="3" placeholder="DOMAIN,example.org,DIRECT"></textarea></div>
-      <div class="form-field"><label>自动更新间隔（小时，0 关闭）</label>
-        <input id="pfHours" type="number" min="0" max="720" value="${existing?.interval || 0}"></div>
+      <div id="pfSchedule" class="form-field">
+        <label><input id="pfAuto" type="checkbox" style="width:auto" ${existing?.interval ? "checked" : ""}> 自动更新</label>
+        <label for="pfMinutes">间隔（分钟）</label>
+        <input id="pfMinutes" type="number" min="1" max="43200" required value="${Math.round(existing?.interval * 60) || 360}">
+      </div>
       ${existing?.history?.length ? `<details><summary>历史版本 · 恢复后暂停自动更新</summary>
         <div class="profile-actions">${existing.history.map(t => `<button class="pill-btn" data-stamp="${Number(t)}">恢复 ${new Date(t*1000).toLocaleString()}</button>`).join("")}</div></details>` : ""}
       <div style="display:flex;justify-content:flex-end;gap:8px">
@@ -20,6 +23,15 @@
         <button class="pill-btn primary" id="pfSave">保存</button>
       </div>
     `);
+    const urlField = document.getElementById("pfUrl");
+    const auto = document.getElementById("pfAuto");
+    const minutes = document.getElementById("pfMinutes");
+    function syncSchedule() {
+      document.getElementById("pfSchedule").hidden = !urlField.value.trim();
+      minutes.disabled = !auto.checked || !urlField.value.trim();
+    }
+    urlField.oninput = auto.onchange = syncSchedule;
+    syncSchedule();
     document.getElementById("pfText").value = existing?.source || "";
     document.getElementById("pfRules").value = (existing?.overrides || []).join("\n");
     document.querySelectorAll("[data-stamp]").forEach(b => b.onclick = async () => {
@@ -40,10 +52,10 @@
         name: document.getElementById("pfName").value.trim(),
         url: document.getElementById("pfUrl").value.trim(),
         text: document.getElementById("pfText").value || null,
-        interval: Number(document.getElementById("pfHours").value),
+        interval: minutes.disabled ? 0 : Number(minutes.value) / 60,
         overrides: document.getElementById("pfRules").value.split("\n").map(r => r.trim()).filter(Boolean),
       };
-      if (!document.getElementById("pfHours").reportValidity()) return;
+      if (!minutes.reportValidity()) return;
       if (existing && body.url !== existing.url && body.url) {
         if (body.text !== existing.source) return toast("请分开修改订阅地址和 YAML", true);
         body.text = null;
@@ -66,15 +78,66 @@
     };
   }
 
-  function renderProfiles(root) {
-    const data = state.profiles;
+  function addProfile() {
+    openModal(`<h2>添加配置</h2><div class="pf-import">
+      <button data-type="link">链接<small>订阅 URL</small></button>
+      <button data-type="file">文件<small>YAML / YML</small></button>
+      <button data-type="qr">二维码<small>本地识别图片</small></button>
+      <button data-type="text">自定义<small>粘贴或编写 YAML</small></button>
+    </div><button class="pill-btn" id="cancelAdd">取消</button>`);
+    document.getElementById("cancelAdd").onclick = closeModal;
+    document.querySelectorAll(".pf-import button").forEach(b => b.onclick = () => {
+      const type = b.dataset.type;
+      if (type === "text" || type === "link") {
+        openProfileModal();
+        document.getElementById(type === "text" ? "pfText" : "pfUrl").focus();
+        return;
+      }
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = type === "qr" ? "image/*" : ".yaml,.yml,.txt";
+      input.onchange = async () => {
+        const file = input.files[0];
+        if (!file) return;
+        try {
+          if (file.size > (type === "qr" ? 12000000 : 3000000)) throw Error("文件过大");
+          if (type === "file") {
+            const text = await file.text();
+            openProfileModal();
+            document.getElementById("pfText").value = text;
+            document.getElementById("pfName").value = file.name.replace(/\.[^.]+$/, "");
+          } else {
+            const img = await createImageBitmap(file);
+            const c = document.createElement("canvas");
+            const scale = Math.min(1, 2000 / Math.max(img.width,img.height));
+            c.width = img.width * scale;
+            c.height = img.height * scale;
+            const ctx = c.getContext("2d");
+            ctx.drawImage(img,0,0,c.width,c.height);
+            img.close();
+            const result = window.jsQR(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+            if (!result) throw Error("未识别到二维码");
+            const url = new URL(result.data.trim());
+            if (!["https:", "http:"].includes(url.protocol)) throw Error("请使用订阅链接二维码");
+            openProfileModal();
+            document.getElementById("pfUrl").value = url.href;
+            document.getElementById("pfUrl").oninput();
+            document.getElementById("pfName").value = url.hostname;
+          }
+        } catch(e) { toast(e.message, true); }
+      };
+      input.click();
+    });
+  }
+
+  function renderProfiles(root, data = state.profiles) {
     if (!data) {
       root.innerHTML = `<div class="page-header"><h1 class="page-title">配置</h1></div><div class="card">正在加载配置列表…</div>`;
       return;
     }
     if (data.external) {
       const m = data.managed;
-      root.innerHTML = `<div class="page-header"><h1 class="page-title">外部订阅</h1></div>
+      root.innerHTML = `<h3 style="margin:24px 0 12px">系统订阅管理</h3>
         ${m ? `<section class="card profile-card active">
           <strong>${esc(m.host || "本地配置")}</strong>
           <div class="card-sub">${m.count} 条代理记录 · ${m.rules.length} 条规则 · 文件更新于 ${new Date(m.updated * 1000).toLocaleString()}</div>
@@ -84,9 +147,7 @@
             <button class="pill-btn" data-op="rules">编辑规则</button>
             ${m.backup ? '<button class="pill-btn" data-op="restore">恢复上一版</button>' : ""}
           </div></section>` : '<p class="card-sub">只读接管 · 订阅由原服务管理</p>'}
-        <h3 style="margin:24px 0 12px">内核提供方</h3>
-        <div class="profile-grid">${data.providers.map(p => `<section class="card profile-card"><strong>${esc(p.name)}</strong>
-        <div class="card-sub">${p.count} 个节点 · ${esc(p.updated || "无更新时间")}</div></section>`).join("") || "暂无提供方"}</div>`;
+        ${data.providers.length ? "<h3>内核提供方</h3>" + data.providers.map(p => esc(p.name) + " · " + p.count).join(" / ") : ""}`;
       async function apply(action, button, text = "") {
         button.disabled = true;
         const label = button.textContent;
@@ -118,49 +179,65 @@
       });
       return;
     }
-    const items = data.items || [];
+    const items = [...(data.items || [])];
+    const sort = localStorage.getItem("manta-sort") || "updated";
+    if (sort === "name") items.sort((a,b) => a.name.localeCompare(b.name,"zh"));
+    if (sort === "size") items.sort((a,b) => b.size - a.size);
+    if (data.system) items.unshift({id:"system",name:data.system,active:!data.active,system:true});
     root.innerHTML = `
       <div class="page-header">
         <h1 class="page-title">配置</h1>
         <div class="header-actions">
-          <button class="icon-btn" id="btnRefreshAll" title="更新全部远程订阅">↻</button>
-          <button class="icon-btn primary" style="background:var(--accent);color:#fff" id="btnAddProfile" title="添加配置">＋</button>
+          <button class="icon-btn" id="btnRefreshAll" title="同步全部订阅">↻</button>
+          <select class="pf-sort" aria-label="排序"><option value="updated">最近更新</option><option value="name">名称</option><option value="size">大小</option></select>
+          <button class="icon-btn primary" style="background:var(--accent);color:white" id="btnAddProfile" title="添加配置">＋</button>
         </div>
       </div>
-
       <div class="profile-grid">
-        ${items.map(p => {
-          const u = p.usage || {};
-          const used = (u.upload || 0) + (u.download || 0);
-          const quotaText = u.total ? `${fmtBytes(used)} / ${fmtBytes(u.total)}` : (p.remote ? "远程订阅" : "本地文件");
-          const expText = u.expire ? new Date(u.expire * 1000).toISOString().slice(0, 10) : "";
-          return `<section class="card profile-card ${p.active ? "active" : ""}" data-activate="${esc(p.id)}">
-            <div>
-              <div class="card-head" style="margin-bottom:6px">
-                <strong style="font-size:15px">${esc(p.name)}</strong>
-                <div style="display:flex;align-items:center;gap:6px">
-                  ${expText ? `<span class="mini-tag" style="background:var(--accent-soft);color:var(--accent)">${expText}</span>` : ""}
-                  <span class="card-sub">${fmtAgo(p.updated)}</span>
-                  ${p.active ? '<span class="proxy-check" style="position:static">✓</span>' : ""}
-                </div>
-              </div>
-              <div class="card-sub">${p.failed ? "上次自动更新失败 · " : ""}${p.remote && p.interval ? "每 " + p.interval + " 小时 · " : ""}${quotaText} · ${p.counts?.groups || 0} 组 / ${p.counts?.proxies || 0} 节点 / ${p.counts?.rules || 0} 规则</div>
-            </div>
-            <div class="profile-actions">
-              ${p.remote ? `<button class="pill-btn" data-act="refresh" data-id="${esc(p.id)}">更新</button>` : ""}
-              <button class="pill-btn" data-act="edit" data-id="${esc(p.id)}">编辑</button>
-              <a class="pill-btn" href="/api/profiles/${encodeURIComponent(p.id)}/download" download>导出</a>
-              ${!p.active ? `<button class="pill-btn danger" data-act="del" data-id="${esc(p.id)}">删除</button>` : ""}
-            </div>
-          </section>`;
-        }).join("")}
-      </div>
-    `;
-
-    document.getElementById("btnAddProfile").onclick = () => openProfileModal(null);
+      ${items.map(p => {
+        const u = p.usage || {};
+        const used = (u.upload || 0) + (u.download || 0);
+        const sub = p.system ? "系统订阅" : p.remote ? "远程" : "本地";
+        return `<section class="card profile-card pf-row ${p.active ? "active" : ""}" data-activate="${p.id}" tabindex="0">
+          <div class="pf-line"><strong>${esc(p.name)}</strong>
+            <small>${p.active ? "✓ 使用中" : p.updated ? fmtAgo(p.updated) : "切回"}</small>
+            ${p.system ? "" : `<button class="icon-btn" aria-label="配置操作" data-more>•••</button>`}
+          </div>
+          <div class="card-sub">${sub} · ${p.system ? (data.managed ? data.managed.count + " 条代理记录" : "保留原配置") : fmtBytes(p.size) + " · " + p.counts.proxies + " 节点 · " + p.counts.rules + " 规则"}</div>
+          ${p.remote ? `<div class="card-sub">${p.failed ? "同步失败 · " : ""}${p.interval ? "每 " + Math.round(p.interval * 60) + " 分钟" : "手动更新"} · ${fmtAgo(p.updated)}</div>` : ""}
+          ${u.total ? `<progress max="${Number(u.total)}" value="${Number(used)}"></progress><small>${fmtBytes(used)} / ${fmtBytes(u.total)}</small>` : ""}
+          ${u.expire ? `<small>到期 ${new Date(u.expire*1000).toLocaleDateString()}</small>` : ""}
+          ${p.system ? "" : `<div popover class="pf-menu">
+            <button data-act="edit" data-id="${p.id}">编辑</button>
+            <button data-act="extend" data-id="${p.id}">扩展规则</button>
+            ${p.remote ? `<button data-act="refresh" data-id="${p.id}">同步</button>` : ""}
+            ${!p.active ? `<button data-act="compare" data-id="${p.id}">对比规则</button>` : ""}
+            <button data-act="copy" data-id="${p.id}">复制为本地配置</button>
+            <a href="/api/profiles/${p.id}/download" download>导出 YAML</a>
+            ${p.active ? "" : `<button class="danger" data-act="del" data-id="${p.id}">删除</button>`}
+          </div>`}
+        </section>`;
+      }).join("") || '<p class="card-sub">还没有配置，点击右上角 ＋ 导入。</p>'}</div>
+      <div id="systemPanel"></div>`;
+    if (data.managed) renderProfiles(root.querySelector("#systemPanel"), {external:true,managed:data.managed,providers:[]});
+    const selector = root.querySelector(".pf-sort");
+    selector.value = sort;
+    selector.onchange = () => { localStorage.setItem("manta-sort", selector.value); render(); };
+    root.querySelectorAll("[data-more]").forEach(btn => {
+      const card = btn.closest("section"), menu = card.querySelector(".pf-menu");
+      btn.onclick = () => {
+        const r = btn.getBoundingClientRect();
+        menu.showPopover();
+        menu.style.left = Math.max(8, r.right - menu.offsetWidth) + "px";
+        menu.style.top = Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8,r.bottom)) + "px";
+      };
+      card.oncontextmenu = e => { e.preventDefault(); btn.click(); };
+    });
+    document.getElementById("btnAddProfile").onclick = addProfile;
     document.getElementById("btnRefreshAll").onclick = async () => {
       toast("正在批量刷新远程订阅…");
       try {
+        if (data.managed?.refresh) await api("/attached", {method:"POST", timeout:180000, body:{action:"refresh",version:data.managed.version}});
         const batch = await api("/profiles/refresh-all", { method: "POST" });
         state.profiles = await api("/profiles");
         render();
@@ -169,6 +246,7 @@
     };
 
     document.querySelectorAll("[data-activate]").forEach(card => {
+      card.onkeydown = e => { if (e.target === card && e.key === "Enter") card.click(); };
       card.onclick = async e => {
         if (e.target.closest("button,a")) return;
         const id = card.dataset.activate;
@@ -188,20 +266,38 @@
     document.querySelectorAll("[data-act]").forEach(btn => {
       btn.onclick = async e => {
         e.stopPropagation();
+        btn.closest(".pf-menu").hidePopover();
         const { act, id } = btn.dataset;
         const prof = items.find(x => x.id === id);
         try {
-          if (act === "refresh") {
+          if (act === "compare") {
+            const d = await api("/profiles/" + encodeURIComponent(id) + "/compare");
+            openModal(`<h2>分流规则 · ${d.before} → ${d.after}</h2>
+              <p class="card-sub">仅比较配置规则，不含额外保留的系统直连规则。</p>
+              <pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(d.diff.join("\n") || "规则相同")}</pre>
+              ${d.truncated ? "仅显示前 300 行" : ""}
+              <button class="pill-btn" id="diffClose">关闭</button>`);
+            document.getElementById("diffClose").onclick = closeModal;
+          } else if (act === "refresh") {
             toast("正在刷新订阅…");
             await api(`/profiles/${encodeURIComponent(id)}/refresh`, { method: "POST" });
             state.profiles = await api("/profiles");
             render();
             toast("订阅已刷新");
-          } else if (act === "edit") {
+          } else if (["edit","extend","copy"].includes(act)) {
             const full = await api(`/profiles/${encodeURIComponent(id)}`);
-            openProfileModal(full);
+            if (act === "copy") {
+              openProfileModal();
+              document.getElementById("pfName").value = full.name + " 副本";
+              document.getElementById("pfText").value = full.source;
+              document.getElementById("pfRules").value = full.overrides.join("\n");
+            } else {
+              openProfileModal(full);
+              if (act === "extend") document.getElementById("pfRules").focus();
+            }
 
           } else if (act === "del") {
+            if (!confirm("删除配置及其历史版本？")) return;
             await api(`/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
             state.profiles = await api("/profiles");
             render();

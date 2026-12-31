@@ -187,3 +187,43 @@ class PriorityTests(unittest.TestCase):
                 self.assertEqual(attached.status()['rules'], ['MATCH,REJECT'])
                 staged = attached.prepare('priority', attached.status()['version'], '[]')
                 self.assertEqual(yaml.safe_load(staged.read_bytes())['rules'], ['MATCH,REJECT'])
+
+
+class ExternalLibraryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_switch_update_restore(self):
+        import os
+        import yaml
+        import attached
+        import portable
+        import profiles
+        from fastapi import HTTPException
+        from unittest.mock import patch, AsyncMock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"config.yaml"
+            base = b"rules: [\"DOMAIN,mesh.example,DIRECT\", \"MATCH,DIRECT\"]\nmixed-port: 12345\n"
+            path.write_bytes(base)
+            with patch.dict(os.environ, MANTA_LIBRARY="1", MANTA_CONFIG=str(path), MANTA_KEEP_DIRECT="1"), \
+                    patch.object(portable, "controller", "test"), \
+                    patch.object(profiles, "LIBRARY_PATH", Path(tmp)/"library"), \
+                    patch.object(attached.subprocess, "run"), \
+                    patch.object(attached, "reload_core", new_callable=AsyncMock) as reload:
+                a = await profiles.create_profile("A", None, "rules: ['MATCH,REJECT']\nmixed-port: 1")
+                b = await profiles.create_profile("B", None, "rules: ['MATCH,DIRECT']")
+                self.assertEqual(path.read_bytes(), base)
+                self.assertNotIn("url", profiles.list_profiles()["items"][0])
+                await profiles.activate_profile(a["id"])
+                current = yaml.safe_load(path.read_bytes())
+                self.assertEqual(current["mixed-port"], 12345)
+                self.assertEqual(current["rules"], ["DOMAIN,mesh.example,DIRECT", "MATCH,REJECT"])
+                self.assertTrue(profiles.compare_rules(b["id"])["diff"])
+                with self.assertRaises(HTTPException):
+                    await profiles.delete_profile(a["id"])
+                reload.side_effect = [ValueError(), None]
+                with self.assertRaises(HTTPException):
+                    await profiles.activate_profile(b["id"])
+                self.assertEqual(attached.selection(), a["id"])
+                reload.side_effect = None
+                await profiles.activate_profile(b["id"])
+                await profiles.activate_profile("system")
+                self.assertEqual(path.read_bytes(), base)
+                self.assertIsNone(profiles.list_profiles()["active"])

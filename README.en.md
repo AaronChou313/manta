@@ -16,7 +16,7 @@ Open http://127.0.0.1:9787. On Windows use `.\manta.exe` instead of `./manta`. S
 
 ## Profiles and networking
 
-Under 配置, import a trusted URL or YAML, select the profile, then start the core on 仪表盘. Edit the full source or add priority rules, one per line. Scheduled downloads replace the source and preserve priority rules. Set 1–720 hours, or 0 for manual updates. Restore one of five previous revisions to recover source and rules and pause updates. The subscription URL stays unchanged. Managed listeners, credentials and TUN settings take precedence over YAML.
+Under 配置, import a trusted URL or YAML, select the profile, then start the core on 仪表盘. Edit the full source or add priority rules, one per line. Scheduled downloads replace the source and preserve priority rules. Enable updates every 1–43200 minutes or turn them off. Restore one of five previous revisions to recover source and rules and pause updates. The subscription URL stays unchanged. Managed listeners, credentials and TUN settings take precedence over YAML.
 
 By default the UI and controller listen on loopback. Use SSH forwarding for remote access. Anyone with panel access can read managed profiles and change networking. Protect the state directory (~/.config/mihomo-web/portable or --state) and backups. Do not run the web service as root.
 
@@ -27,3 +27,9 @@ Attached mode leaves profile ownership with the original service. MANTA_CONFIG o
 ## Build
 
 Use a clean Python 3.12 virtual environment. Run `python -m pip install . pyinstaller==6.22.3`, `python -m unittest discover -v`, `python .github/build.py` and `python .github/smoke.py` with Mihomo on PATH. Each OS builds its own binary.
+
+## Multiple profiles
+
+Use + to import a URL, QR image, local YAML or custom text. QR decoding runs locally using jsQR 1.4.0 (Apache-2.0). Select a card to switch. Right-click or use the overflow menu to edit, compare rules, copy to a local profile or export. Protect exported credentials.
+
+For attached cores, MANTA_LIBRARY=1 explicitly enables profile switching with MANTA_CONFIG and MANTA_BINARY. The original .system snapshot retains host networking. Only outbound definitions and rules change. MANTA_KEEP_DIRECT=1 retains leading direct rules. An optional MANTA_AFTER_LOAD JSON argument array runs after reload and rollback. Coordinate any external writer with config.lock and skip updates while x-manta-selection is present. Switch back to the system card before disabling library management.
