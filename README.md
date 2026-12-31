@@ -1,16 +1,18 @@
-# Manta · Mihomo Web
+# Manta
 
-[![Cross-platform tests](https://github.com/AaronChou313/mihomo-web/actions/workflows/test.yml/badge.svg)](https://github.com/AaronChou313/mihomo-web/actions/workflows/test.yml) · [Apache-2.0](LICENSE)
+[![Cross-platform tests](https://github.com/AaronChou313/manta/actions/workflows/test.yml/badge.svg)](https://github.com/AaronChou313/manta/actions/workflows/test.yml) · [Apache-2.0](LICENSE)
 
 Run a local Mihomo instance or connect to an existing controller from a browser. Python 3.11+ on macOS, Windows and Linux. No Electron or frontend build required. Install [Mihomo](https://github.com/MetaCubeX/mihomo) separately.
+
+原仓库 `mihomo-web` 已更名为 `manta`。已有检出可执行 `git remote set-url origin https://github.com/AaronChou313/manta.git`。原安装目录、服务名、状态目录和 `mihomo-web` 命令继续可用。
 
 ## 快速开始
 
 在已安装 Python 和 Git 的终端执行。建议使用独立环境，或用 pipx install 替代下面的 pip install。
 
 ```sh
-python -m pip install git+https://github.com/AaronChou313/mihomo-web.git
-mihomo-web
+python -m pip install git+https://github.com/AaronChou313/manta.git
+manta
 ```
 
 打开 <http://127.0.0.1:9787>。仅安装了内核时，确保 mihomo 或 mihomo.exe 在 PATH 中，或运行 `mihomo-web --binary "内核完整路径"`。在「配置」添加可信订阅或 YAML，选择配置后在仪表盘启动。应用程序可使用 127.0.0.1:7890 作为 HTTP 或 SOCKS 代理。不要与已有客户端争用端口。
