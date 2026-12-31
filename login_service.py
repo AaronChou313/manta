@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import time
 
 
 def unit_arg(value):
@@ -28,7 +29,13 @@ def register(args, remove=False):
         file.parent.mkdir(exist_ok=True,parents=True)
         file.write_bytes(plistlib.dumps(dict(Label=label,ProgramArguments=command,RunAtLoad=True,
                          KeepAlive=True,ThrottleInterval=15,StandardErrorPath=str(home/'Library/Logs/mihomo-web.log'))))
-        subprocess.run(['launchctl','bootstrap',domain,str(file)],check=True)
+        for attempt in range(10):
+            res = subprocess.run(['launchctl','bootstrap',domain,str(file)])
+            if res.returncode == 0:
+                break
+            if attempt == 9:
+                raise subprocess.CalledProcessError(res.returncode, res.args)
+            time.sleep(0.5)
     elif sys.platform == 'win32':
         exe = python if frozen else python.with_name('pythonw.exe')
         script = "$p=Join-Path ([Environment]::GetFolderPath('Startup')) 'Mihomo Web.lnk';"
