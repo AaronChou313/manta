@@ -1,4 +1,4 @@
-# Mihomo Web
+# Manta · Mihomo Web
 
 [![Cross-platform tests](https://github.com/AaronChou313/mihomo-web/actions/workflows/test.yml/badge.svg)](https://github.com/AaronChou313/mihomo-web/actions/workflows/test.yml) · [Apache-2.0](LICENSE)
 
@@ -81,3 +81,18 @@ uv pip install --python .venv/bin/python -r requirements.txt
 ## 许可
 
 本项目使用 [Apache License 2.0](LICENSE)。上游 Mihomo 由用户另行安装，遵循其自身许可证。测试流程只在临时目录下载并验证上游内核，发布包不包含该二进制。
+
+## Manta 接管已有服务
+
+安装后可使用 `manta` 或原命令 `mihomo-web`。原状态目录、登录服务和 Python 包名保持兼容。
+默认 `--attach` 仅查看提供方、操作运行中的代理。要在「配置」管理单个外部配置，可在启动进程前设置绝对路径环境变量。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| MANTA_CONFIG | 与当前内核对应的 config.yaml。启用规则 YAML 编辑、校验、热加载和上一版恢复 |
+| MANTA_BINARY | 校验用内核，默认在 PATH 查找 mihomo |
+| MANTA_REFRESH | 可选的可信 Python 刷新脚本，由当前解释器启动，无参数，工作目录为配置目录。脚本负责下载、校验、加载和原子替换，失败应保持原配置并返回非零 |
+
+仅在可信管理环境启用。浏览器可以读取和修改分流规则。配置旁的 url 文件仅提取主机名展示。
+备份 config.previous 含完整凭据，请限制目录权限。恢复会交换当前配置与上一版。更新订阅可能覆盖手动规则。
+Unix 编辑时独占 config.lock，定时任务与刷新脚本应使用同一个 flock。Windows 请避免其他写入器并发修改配置。

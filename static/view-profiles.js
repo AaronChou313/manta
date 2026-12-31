@@ -46,10 +46,48 @@
       return;
     }
     if (data.external) {
+      const m = data.managed;
       root.innerHTML = `<div class="page-header"><h1 class="page-title">外部订阅</h1></div>
-        <p class="card-sub">由原服务管理。这里显示内核报告的代理提供方，更新订阅请使用原服务。</p>
+        ${m ? `<section class="card profile-card active">
+          <strong>${esc(m.host || "本地配置")}</strong>
+          <div class="card-sub">${m.count} 条代理记录 · ${m.rules.length} 条规则 · 文件更新于 ${new Date(m.updated * 1000).toLocaleString()}</div>
+          <div class="profile-actions">
+            ${m.refresh ? '<button class="pill-btn primary" data-op="refresh">更新订阅</button>' : ""}
+            <button class="pill-btn" data-op="rules">编辑规则</button>
+            ${m.backup ? '<button class="pill-btn" data-op="restore">恢复上一版</button>' : ""}
+          </div></section>` : '<p class="card-sub">只读接管 · 订阅由原服务管理</p>'}
+        <h3 style="margin:24px 0 12px">内核提供方</h3>
         <div class="profile-grid">${data.providers.map(p => `<section class="card profile-card"><strong>${esc(p.name)}</strong>
         <div class="card-sub">${p.count} 个节点 · ${esc(p.updated || "无更新时间")}</div></section>`).join("") || "暂无提供方"}</div>`;
+      async function apply(action, button, text = "") {
+        button.disabled = true;
+        const label = button.textContent;
+        button.textContent = "处理中…";
+        try {
+          const result = await api("/attached", {method:"POST", timeout:180000,
+            body:{action, version:m.version, text}});
+          if (action === "rules") closeModal();
+          state.profiles = await api("/profiles");
+          render();
+          toast(result.changed ? "已更新并加载配置" : "配置没有变化");
+        } catch (e) { toast(e.message, true); }
+        finally { button.disabled = false; button.textContent = label; }
+      }
+      root.querySelectorAll("[data-op]").forEach(button => button.onclick = () => {
+        const action = button.dataset.op;
+        if (action === "rules") {
+          openModal(`<h2>分流规则</h2><p class="card-sub">按顺序匹配。订阅更新可能覆盖本次修改。</p>
+            <div class="form-field"><textarea aria-label="规则 YAML" id="rulesYaml" rows="14" spellcheck="false"></textarea></div>
+            <div class="profile-actions"><button class="pill-btn" id="cancelRules">取消</button>
+            <button class="pill-btn primary" id="saveRules">校验并应用</button></div>`);
+          const editor = document.getElementById("rulesYaml");
+          editor.value = m.rules.map(r => "- " + JSON.stringify(r)).join("\n");
+          document.getElementById("cancelRules").onclick = closeModal;
+          document.getElementById("saveRules").onclick = e => apply(action, e.target, editor.value);
+        } else if (action !== "restore" || confirm("恢复上一版完整配置并重新加载？")) {
+          apply(action, button);
+        }
+      });
       return;
     }
     const items = data.items || [];

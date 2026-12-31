@@ -56,3 +56,58 @@ class PortableTests(unittest.TestCase):
         other.put('mode',json={'mode':'direct'}).raise_for_status()
         self.assertEqual(web.get('overview').json()['mode'],'direct')
         web.post('engine/stop').raise_for_status()
+
+
+class AttachedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_edit_restore_and_failure(self):
+        from unittest.mock import patch, AsyncMock
+        import os
+        import server
+        import attached
+        from fastapi import HTTPException
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.yaml"
+            path.write_text("rules: ['MATCH,DIRECT']\nsecret: example\n")
+            original = path.read_bytes()
+            with patch.dict(os.environ, MANTA_CONFIG=str(path)), \
+                    patch.object(server.portable, "controller", "local"), \
+                    patch.object(server.broker, "request", new_callable=AsyncMock) as reload, \
+                    patch.object(attached.subprocess, "run") as validate:
+                def action(name):
+                    return server.AttachedAction(action=name, version=attached.status()["version"],
+                                                 text='- "MATCH,REJECT"')
+                self.assertNotIn("example", str(attached.status()))
+                edit = action("rules")
+                await server.manage_attached(edit)
+                self.assertIn(b"MATCH,REJECT", path.read_bytes())
+                with self.assertRaises(HTTPException):
+                    await server.manage_attached(edit)
+                await server.manage_attached(action("restore"))
+                self.assertEqual(original, path.read_bytes())
+                reload.reset_mock()
+                reload.side_effect = [RuntimeError(), {}]
+                with self.assertRaises(HTTPException):
+                    await server.manage_attached(edit)
+                self.assertEqual(reload.await_count, 2)
+                self.assertEqual(original, path.read_bytes())
+                validate.side_effect = RuntimeError()
+                with self.assertRaises(HTTPException):
+                    await server.manage_attached(edit)
+                self.assertFalse(path.with_suffix(".manta.yaml").exists())
+                self.assertEqual(original, path.read_bytes())
+
+    async def test_disabled(self):
+        import server
+        from fastapi import HTTPException
+        from unittest.mock import patch
+        with patch.object(server.attached, "config", return_value=None):
+            with self.assertRaises(HTTPException) as error:
+                await server.manage_attached(server.AttachedAction(action="refresh", version="0"*64))
+            self.assertEqual(error.exception.status_code, 403)
+
+    async def test_compatible_entry_points(self):
+        import tomllib
+        scripts = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text(
+            encoding="utf-8"))["project"]["scripts"]
+        self.assertEqual(scripts["manta"], scripts["mihomo-web"])

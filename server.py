@@ -1,4 +1,4 @@
-"""Standalone Mihomo Web Controller (FlClash-inspired UI)."""
+"""Standalone Manta (FlClash-inspired UI)."""
 from __future__ import annotations
 
 import asyncio
@@ -17,10 +17,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 if __package__:
-    from . import broker, portable, profiles, system_proxy
+    from . import attached, broker, portable, profiles, system_proxy
     from .telemetry import Telemetry
 else:
-    import broker, portable, profiles, system_proxy
+    import attached, broker, portable, profiles, system_proxy
     from telemetry import Telemetry
 
 PORT = int(os.getenv("MIHOMO_WEB_PORT", "9787"))
@@ -379,11 +379,49 @@ async def get_logs():
     return {"logs": list(telemetry.logs)}
 
 
+class AttachedAction(BaseModel):
+    action: Literal["refresh", "rules", "restore"]
+    version: str = Field(pattern="^[a-f0-9]{64}$")
+    text: str = Field(default="", max_length=262144)
+
+
+@app.post("/api/attached")
+async def manage_attached(body: AttachedAction):
+    path = attached.config()
+    if not portable.controller or not path:
+        raise HTTPException(403, "外部配置管理未启用")
+    async with LOCK:
+        try:
+            with attached.edit_lock(body.action):
+                staged = await asyncio.to_thread(attached.prepare, body.action, body.version, body.text)
+                if isinstance(staged, Path):
+                    async def reload_config(source):
+                        await broker.request("PUT", "/configs?force=true", timeout=30,
+                                             json={"path": str(source)})
+                    try:
+                        await reload_config(staged)
+                        attached.write(path.with_suffix(".previous"), path.read_bytes())
+                        staged.replace(path)
+                    except Exception:
+                        try:
+                            await reload_config(path)
+                        except Exception:
+                            raise HTTPException(503, "恢复加载失败，请检查内核") from None
+                        raise HTTPException(409, "应用失败，已重新加载原配置") from None
+                    finally:
+                        staged.unlink(missing_ok=True)
+                return {"changed": bool(staged)}
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(409, "操作失败，请检查版本、订阅或 YAML 并刷新页面") from None
+
+
 @app.get("/api/profiles")
 async def api_list_profiles():
     if portable.controller:
         data = await broker.request("GET", "/providers/proxies")
-        return {"external": True, "providers": [
+        return {"external": True, "managed": await asyncio.to_thread(attached.status), "providers": [
             {"name": name, "count": len(row.get("proxies") or []), "updated": row.get("updatedAt")}
             for name, row in data.get("providers", {}).items()]}
     return profiles.list_profiles()

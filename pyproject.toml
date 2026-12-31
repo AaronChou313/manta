@@ -13,6 +13,7 @@ license-files = ["LICENSE"]
 dynamic = ["dependencies"]
 
 [project.scripts]
+manta = "mihomo_web.portable:main"
 mihomo-web = "mihomo_web.portable:main"
 
 [tool.setuptools]

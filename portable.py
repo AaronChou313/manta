@@ -77,7 +77,7 @@ def main():
             from . import server
         else:
             import server
-        print(f'Mihomo Web: http://127.0.0.1:{args.port}', flush=True)
+        print(f'Manta: http://127.0.0.1:{args.port}', flush=True)
         server.main()
     finally:
         if engine:
