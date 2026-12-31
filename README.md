@@ -20,6 +20,18 @@ Run a local Mihomo instance or connect to an existing controller from a browser.
 
 `--desktop-proxy` 开放 Windows 用户代理、macOS 当前网络服务或 GNOME 代理开关。`--manage-tun` 仅为已有相应权限的内核开放 TUN 开关，初始关闭，不自动提权或安装驱动。不要以管理员身份运行面板。切换网络前保留独立救援通道。
 
+### 可选登录与局域网模式
+
+默认关闭登录且仅监听 `127.0.0.1:9787`。如需在实验室/机房等可信局域网开放面板或共享代理：
+
+```sh
+manta --set-auth admin                                           # 交互或 stdin 写入 scrypt 哈希凭据（auth.json，0600）
+manta --lan-web --desktop-proxy --lan-proxy 192.168.50.0/24      # 局域网监听 0.0.0.0（强制登录，仅放行私网段）+ 按网段共享 7890
+```
+
+- `--auth` 仅启用登录保护（仍限回环）；`--lan-web` 自动强制要求已配置凭据，拒绝无密码局域网暴露，并内置私网段过滤与 5 次失败限流。
+- `--lan-proxy CIDR[,CIDR...]` 在仪表盘开放「局域网共享」开关，Mihomo 侧严格按 `lan-allowed-ips` 放行指定私网段。上述参数均支持配合 `--install-login` 持久化到自启服务。
+
 ## 从源码安装
 
 在已安装 Python 和 Git 的终端执行。建议使用独立环境，或用 pipx install 替代下面的 pip install。

@@ -363,3 +363,46 @@ button { cursor: pointer; border: none; background: transparent; }
 .modal-backdrop:has(#pfText) { justify-content:flex-end; padding:0; }
 .modal-box:has(#pfText) { margin-left:auto; height:100dvh; max-height:100dvh; border-radius:22px 0 0 22px; max-width:650px; }
 @media(max-width:600px) { .modal-box:has(#pfText) { border-radius:0; } .pf-row { padding:12px 14px; } }
+
+/* Optional Login Overlay & Logout */
+.sidebar-foot { display: flex; flex-direction: column; gap: 8px; }
+.logout-btn {
+  width: 100%; padding: 7px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong); background: var(--surface-2);
+  color: var(--text-dim); font-size: 12.5px; text-align: center; transition: 0.15s ease;
+}
+.logout-btn:hover { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+.app-shell.collapsed .logout-btn { display: none; }
+
+.auth-overlay {
+  position: fixed; inset: 0; z-index: 900;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: rgba(13, 14, 19, 0.88); backdrop-filter: blur(16px);
+}
+.auth-overlay.hidden, .logout-btn.hidden, .auth-err.hidden { display: none !important; }
+.auth-card {
+  width: min(380px, 100%); padding: 26px 24px; border-radius: var(--radius);
+  background: var(--card); border: 1px solid var(--border-strong);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.auth-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.auth-head h2 { font-size: 18px; font-weight: 650; }
+.auth-sub { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
+.auth-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-dim); }
+.auth-field input {
+  width: 100%; padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong); background: var(--surface-2);
+  color: var(--text); outline: none; transition: border-color 0.15s ease;
+}
+.auth-field input:focus { border-color: var(--accent); }
+.auth-err {
+  font-size: 12.5px; color: var(--bad); background: var(--bad-soft);
+  padding: 8px 10px; border-radius: 10px;
+}
+.auth-submit {
+  margin-top: 4px; padding: 10px 16px; border-radius: var(--radius-sm);
+  background: var(--accent); color: #fff; font-weight: 600; transition: 0.15s ease;
+}
+.auth-submit:hover { background: var(--accent-hover); }
+.auth-submit:disabled { opacity: 0.6; cursor: wait; }

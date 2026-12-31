@@ -41,6 +41,7 @@
       </nav>
       <div class="sidebar-foot">
         <span class="kernel-meta" id="sidebarVersion">Mihomo</span>
+        <button class="logout-btn hidden" id="logoutBtn" title="退出登录">退出登录</button>
       </div>
     </aside>
 
@@ -56,6 +57,28 @@
     <button class="mnav-item" data-tab="profiles">配置</button>
     <button class="mnav-item" data-tab="tools">工具</button>
   </nav>
+
+  <div class="auth-overlay hidden" id="authOverlay">
+    <form class="auth-card" id="authForm">
+      <div class="auth-head">
+        <img src="/manta.svg" alt="" width="34" height="34">
+        <div>
+          <h2>Manta 登录</h2>
+          <p class="auth-sub">输入凭据以管理此主机的 Mihomo 代理</p>
+        </div>
+      </div>
+      <label class="auth-field">
+        <span>用户名</span>
+        <input id="authUser" name="username" autocomplete="username" required maxlength="64" placeholder="admin" />
+      </label>
+      <label class="auth-field">
+        <span>密码</span>
+        <input id="authPass" name="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="请输入密码" />
+      </label>
+      <p class="auth-err hidden" id="authErr" role="alert"></p>
+      <button type="submit" class="auth-submit" id="authSubmit">登录</button>
+    </form>
+  </div>
 
   <div class="modal-backdrop hidden" id="modalBackdrop">
     <div class="modal-box" id="modalBox"></div>

@@ -227,3 +227,118 @@ class ExternalLibraryTests(unittest.IsolatedAsyncioTestCase):
                 await profiles.activate_profile("system")
                 self.assertEqual(path.read_bytes(), base)
                 self.assertIsNone(profiles.list_profiles()["active"])
+
+
+class AuthAndLanTests(unittest.TestCase):
+    def test_scrypt_auth_manager_and_rate_limit(self):
+        import auth
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mgr = auth.AuthManager(root, enabled=True, lan_web=True)
+            self.assertFalse(mgr.configured())
+            self.assertEqual(mgr.authenticate("admin", "secret123", "192.168.50.38")[0], 503)
+
+            cred = auth.set_credentials(root, "admin", "secret123")
+            self.assertEqual(cred.stat().st_mode & 0o077, 0)
+            self.assertTrue(mgr.configured())
+            self.assertNotIn("secret123", cred.read_text(encoding="utf-8"))
+
+            for _ in range(auth.MAX_FAILS):
+                st, tok, _ = mgr.authenticate("admin", "wrongpw", "192.168.50.38")
+                self.assertEqual(st, 401)
+                self.assertIsNone(tok)
+            self.assertEqual(mgr.authenticate("admin", "secret123", "192.168.50.38")[0], 429)
+
+            st, tok, user = mgr.authenticate("admin", "secret123", "192.168.50.99")
+            self.assertEqual((st, user), (200, "admin"))
+            self.assertEqual(mgr.verify_session(tok), "admin")
+            mgr.logout(tok)
+            self.assertIsNone(mgr.verify_session(tok))
+
+        for priv in ("127.0.0.1", "192.168.50.38", "10.77.1.2", "172.16.5.9", "::1", "::ffff:192.168.50.38"):
+            self.assertTrue(auth.is_private_client(priv), priv)
+        for pub in ("1.1.1.1", "8.8.8.8", "121.43.119.168", "", "not-an-ip"):
+            self.assertFalse(auth.is_private_client(pub), pub)
+
+    @unittest.skipUnless(shutil.which("mihomo"), "requires mihomo on PATH")
+    def test_lan_web_requires_auth_and_end_to_end_login(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            port = free_port()
+            # Refuses --lan-web without configured credentials
+            bad = subprocess.run(
+                [sys.executable, "run.py", "--port", str(port), "--state", tmp, "--lan-web"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("--set-auth", bad.stderr)
+
+            # Configure credentials via stdin (never CLI argument)
+            setup = subprocess.run(
+                [sys.executable, "run.py", "--state", tmp, "--set-auth", "admin"],
+                input="labpass123\n",
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Saved login credentials", setup.stdout)
+
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "run.py",
+                    "--port",
+                    str(port),
+                    "--state",
+                    tmp,
+                    "--mixed-port",
+                    str(free_port()),
+                    "--controller-port",
+                    str(free_port()),
+                    "--lan-web",
+                    "--lan-proxy",
+                    "192.168.50.0/24",
+                ]
+            )
+            self.addCleanup(lambda: (proc.terminate(), proc.wait(timeout=15)) if proc.poll() is None else None)
+
+            with httpx.Client(
+                base_url=f"http://127.0.0.1:{port}",
+                trust_env=False,
+                headers={"X-Mihomo-Web": "mihomo"},
+                timeout=15,
+            ) as client:
+                for _ in range(100):
+                    self.assertIsNone(proc.poll())
+                    try:
+                        st = client.get("/api/auth/status")
+                        if st.status_code == 200:
+                            break
+                    except httpx.ConnectError:
+                        time.sleep(0.1)
+                else:
+                    self.fail("auth server startup timed out")
+
+                self.assertEqual(st.json(), {"enabled": True, "authenticated": False, "username": None})
+                self.assertEqual(client.get("/api/overview").status_code, 401)
+                self.assertEqual(client.get("/api/profiles").status_code, 401)
+                self.assertEqual(client.get("/").status_code, 200)
+
+                bad_login = client.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
+                self.assertEqual(bad_login.status_code, 401)
+
+                ok_login = client.post("/api/auth/login", json={"username": "admin", "password": "labpass123"})
+                self.assertEqual(ok_login.status_code, 200)
+                self.assertIn("manta_session", ok_login.cookies)
+                self.assertEqual(
+                    client.get("/api/auth/status").json(),
+                    {"enabled": True, "authenticated": True, "username": "admin"},
+                )
+
+                ov = client.get("/api/overview")
+                self.assertEqual(ov.status_code, 200)
+                self.assertIn("lan", ov.json()["controls"])
+
+                client.post("/api/auth/logout").raise_for_status()
+                self.assertEqual(client.get("/api/overview").status_code, 401)

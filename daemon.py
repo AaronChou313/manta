@@ -112,8 +112,9 @@ def clash_connected():
 
 
 class Engine:
-    def __init__(self, home, binary, system_tun, mixed_port, controller_port, validate_only=False, *, desktop=False, tun_control=False):
+    def __init__(self, home, binary, system_tun, mixed_port, controller_port, validate_only=False, *, desktop=False, tun_control=False, lan_cidrs=None):
         self.desktop, self.tun_control = desktop, tun_control
+        self.lan_cidrs = list(lan_cidrs) if lan_cidrs is not None else (list(LAN) if system_tun else [])
         self.home, self.binary = home, binary
         self.system_tun, self.mixed_port, self.controller_port = system_tun, mixed_port, controller_port
         self.lock = threading.RLock()
@@ -159,7 +160,7 @@ class Engine:
                                  'route-exclude-address': EXCLUDES})
         if self.state.get('allow_lan'):
             cfg.update({'allow-lan':True, 'bind-address':'*',
-                        'lan-allowed-ips':['127.0.0.0/8','::1/128'] + LAN})
+                        'lan-allowed-ips':['127.0.0.0/8','::1/128'] + self.lan_cidrs})
         return cfg
 
     def write_config(self):
@@ -197,10 +198,11 @@ class Engine:
         return self.process is not None and self.process.poll() is None
 
     def status(self):
+        lan_enabled = bool(self.lan_cidrs)
         return dict(ready=self.running(), enabled=self.state['enabled'], tun=self.system_tun and self.state.get('tun_enable',True) and self.state['enabled'],
-                    settings_supported=self.system_tun or self.desktop or self.tun_control,
+                    settings_supported=self.system_tun or self.desktop or self.tun_control or lan_enabled,
                     proxy_control=self.system_tun or self.desktop, tun_control=self.system_tun or self.tun_control,
-                    lan_control=self.system_tun and bool(LAN),
+                    lan_control=lan_enabled,
                     system_proxy=system_proxy.active(self.mixed_port) if self.system_tun else 'proxy_backup' in self.state,
                     configured=bool(self.state['source']), revision=digest(self.state),
                     config_revision=digest(self.state['source']), mixed_port=self.mixed_port,
@@ -232,7 +234,7 @@ class Engine:
             if not set(settings) <= {'system_proxy','tun_enable','allow_lan'} or any(type(v) is not bool for v in settings.values()):
                 raise ValueError('无效设置')
             if not self.system_tun:
-                allowed = ({'system_proxy'} if self.desktop else set()) | ({'tun_enable'} if self.tun_control else set())
+                allowed = ({'system_proxy'} if self.desktop else set()) | ({'tun_enable'} if self.tun_control else set()) | ({'allow_lan'} if self.lan_cidrs else set())
                 if not set(settings) <= allowed and settings != {'tun_enable': False}:
                     raise ValueError('未授权修改此系统设置')
             if 'system_proxy' in settings:
@@ -241,7 +243,7 @@ class Engine:
                 (system_proxy.toggle if self.system_tun else system_proxy.desktop_toggle)(self.state, settings['system_proxy'], self.mixed_port)
                 self.write_config()
                 return self.status()
-            if settings.get('allow_lan') and not LAN:
+            if settings.get('allow_lan') and not self.lan_cidrs:
                 raise ValueError('请先配置 MIHOMO_WEB_LAN 允许的网段')
             if settings.get('tun_enable') and clash_connected():
                 raise ValueError('请先断开 Clash')

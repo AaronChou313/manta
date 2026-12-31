@@ -22,6 +22,8 @@ By default the UI and controller listen on loopback. Use SSH forwarding for remo
 
 Opt in to user proxy controls with --desktop-proxy (macOS, Windows Internet Settings or GNOME). --manage-tun exposes a switch only for an already capable managed core. It grants no privileges and installs no drivers. Keep a separate recovery channel before changing routes. Other clients may conflict. Use --attach for an existing system service.
 
+Optional login & LAN access are disabled by default. Configure scrypt-hashed credentials with `manta --set-auth [USERNAME]` (saved in `<state>/auth.json`, mode 0600), then enable `--auth` (loopback with login) or `--lan-web` (private-LAN listener on 0.0.0.0, enforcing login, private-IP allowlist, and rate limiting). Pass `--lan-proxy 192.168.50.0/24` to expose the LAN proxy toggle restricted via Mihomo `lan-allowed-ips`. All flags persist with `--install-login`.
+
 Attached mode leaves profile ownership with the original service. MANTA_CONFIG opts into editing rules on one absolute file, MANTA_BINARY sets the validator, MANTA_REFRESH points to a trusted Python refresh hook, MANTA_PYTHON selects its interpreter in packaged mode. MANTA_PRIORITY=1 requires a hook that copies x-manta-priority from the previous local file and prepends it exactly once to incoming rules. Never trust that field from an upstream feed.
 
 ## Build

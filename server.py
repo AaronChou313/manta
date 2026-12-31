@@ -17,16 +17,22 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 if __package__:
-    from . import attached, broker, portable, profiles, system_proxy
+    from . import attached, auth as auth_mod, broker, portable, profiles, system_proxy
     from .telemetry import Telemetry
 else:
-    import attached, broker, portable, profiles, system_proxy
+    import attached, auth as auth_mod, broker, portable, profiles, system_proxy
     from telemetry import Telemetry
 
 PORT = int(os.getenv("MIHOMO_WEB_PORT", "9787"))
 GATEWAY = os.getenv("MIHOMO_WEB_GATEWAY", "")
 PUBLIC_HOST = os.getenv("MIHOMO_WEB_HOST", "")
 LAN_HOST = os.getenv("MIHOMO_WEB_LAN_HOST", "127.0.0.1")
+AUTH = auth_mod.AuthManager(
+    profiles.STATE_DIR,
+    enabled=os.getenv("MIHOMO_WEB_AUTH", "") == "1",
+    lan_web=os.getenv("MIHOMO_WEB_LAN_WEB", "") == "1",
+)
+AUTH_EXEMPT_API = {"/api/auth/status", "/api/auth/login", "/api/auth/logout"}
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 telemetry = Telemetry()
 LOCK = asyncio.Lock()
@@ -55,18 +61,69 @@ async def protect(request: Request, call_next):
     if portable.controller and not profiles.external_library() and request.url.path.startswith("/api/profiles") and (request.url.path != "/api/profiles" or request.method != "GET"):
         return Response(status_code=403)
     host = request.headers.get("host", "")
-    local = request.client.host == "127.0.0.1" and host in (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
+    client_ip = request.client.host if request.client else ""
+    local = client_ip in ("127.0.0.1", "::1") and host in (f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}")
     if request.headers.get("sec-fetch-site") == "cross-site" and request.url.path.startswith("/api/"):
         return Response(status_code=403)
     if not local:
-        if not GATEWAY or not PUBLIC_HOST or host != PUBLIC_HOST or request.client.host != GATEWAY:
+        if AUTH.lan_web:
+            if not auth_mod.is_private_client(client_ip) or not host or any(c.isspace() for c in host):
+                return Response(status_code=403)
+        elif not GATEWAY or not PUBLIC_HOST or host != PUBLIC_HOST or client_ip != GATEWAY:
             return Response(status_code=403)
-    if request.method not in ("GET","HEAD") and request.headers.get("x-mihomo-web") != "mihomo":
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-mihomo-web") != "mihomo":
         return Response(status_code=403)
+    if AUTH.enabled and request.url.path.startswith("/api/") and request.url.path not in AUTH_EXEMPT_API:
+        if not AUTH.verify_session(request.cookies.get(auth_mod.COOKIE_NAME)):
+            return Response(
+                content=json.dumps({"detail": "请先登录"}, ensure_ascii=False),
+                status_code=401,
+                media_type="application/json",
+                headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"},
+            )
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Frame-Options"] = "DENY"
     return response
+
+
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request):
+    if not AUTH.enabled:
+        return {"enabled": False, "authenticated": True, "username": None}
+    user = AUTH.verify_session(request.cookies.get(auth_mod.COOKIE_NAME))
+    return {"enabled": True, "authenticated": bool(user), "username": user}
+
+
+@app.post("/api/auth/login")
+async def auth_login(body: LoginBody, request: Request, response: Response):
+    if not AUTH.enabled:
+        return {"ok": True, "username": None}
+    client_ip = request.client.host if request.client else ""
+    status, token, msg = AUTH.authenticate(body.username, body.password, client_ip)
+    if status != 200 or not token:
+        raise HTTPException(status, msg)
+    response.set_cookie(
+        key=auth_mod.COOKIE_NAME,
+        value=token,
+        max_age=auth_mod.SESSION_TTL,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"ok": True, "username": msg}
+
+
+@app.post("/api/auth/logout")
+async def auth_logout(request: Request, response: Response):
+    AUTH.logout(request.cookies.get(auth_mod.COOKIE_NAME))
+    response.delete_cookie(key=auth_mod.COOKIE_NAME, path="/")
+    return {"ok": True}
 
 
 class ModeBody(BaseModel):

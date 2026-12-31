@@ -19,6 +19,7 @@ window.MihomoWeb = (() => {
     ruleSearch: "",
     toolTab: "rules",
     busy: {},
+    auth: { enabled: false, authenticated: true, username: null },
   };
 
   const views = {};
@@ -91,11 +92,41 @@ window.MihomoWeb = (() => {
       return;
     }
     const data = resp.headers.get("content-type")?.includes("application/json") ? await resp.json() : null;
+    if (resp.status === 401 && !path.startsWith("/auth/")) {
+      state.auth.enabled = true;
+      state.auth.authenticated = false;
+      showAuthGate();
+      throw new Error(data?.detail || "请先登录");
+    }
     if (!resp.ok) {
       const detail = data?.detail;
       throw new Error(Array.isArray(detail) ? detail.map(e => e.msg).join("，") : detail || `请求失败 (${resp.status})`);
     }
     return data;
+  }
+
+  function showAuthGate(msg = "") {
+    const overlay = document.getElementById("authOverlay");
+    const err = document.getElementById("authErr");
+    if (!overlay) return;
+    overlay.classList.remove("hidden");
+    if (err) {
+      err.textContent = msg;
+      err.classList.toggle("hidden", !msg);
+    }
+    document.getElementById("authUser")?.focus();
+  }
+
+  function syncAuthUi() {
+    const overlay = document.getElementById("authOverlay");
+    const logoutBtn = document.getElementById("logoutBtn");
+    if (logoutBtn) {
+      logoutBtn.classList.toggle("hidden", !state.auth.enabled || !state.auth.authenticated);
+      if (state.auth.username) logoutBtn.title = `退出登录 (${state.auth.username})`;
+    }
+    if (overlay) {
+      overlay.classList.toggle("hidden", !state.auth.enabled || state.auth.authenticated);
+    }
   }
 
   function openModal(html) {
@@ -189,7 +220,7 @@ window.MihomoWeb = (() => {
     }
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("toggleSidebarBtn").onclick = () => {
       document.getElementById("appShell").classList.toggle("collapsed");
     };
@@ -201,17 +232,65 @@ window.MihomoWeb = (() => {
     });
     window.addEventListener("hashchange", () => {
       const t = location.hash.slice(1) || "dashboard";
-      if (t !== state.tab && views[t]) setTab(t);
+      if (t !== state.tab && views[t] && state.auth.authenticated) setTab(t);
     });
-    setTab(state.tab);
+
+    const authForm = document.getElementById("authForm");
+    if (authForm) {
+      authForm.onsubmit = async e => {
+        e.preventDefault();
+        const btn = document.getElementById("authSubmit");
+        const err = document.getElementById("authErr");
+        const username = document.getElementById("authUser").value.trim();
+        const password = document.getElementById("authPass").value;
+        btn.disabled = true;
+        err.classList.add("hidden");
+        try {
+          const res = await api("/auth/login", { method: "POST", body: { username, password } });
+          state.auth = { enabled: true, authenticated: true, username: res.username };
+          document.getElementById("authPass").value = "";
+          syncAuthUi();
+          setTab(state.tab);
+        } catch (ex) {
+          err.textContent = ex.message;
+          err.classList.remove("hidden");
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
+
+    const logoutBtn = document.getElementById("logoutBtn");
+    if (logoutBtn) {
+      logoutBtn.onclick = async () => {
+        try { await api("/auth/logout", { method: "POST" }); } catch {}
+        state.auth.authenticated = false;
+        state.auth.username = null;
+        syncAuthUi();
+        showAuthGate();
+      };
+    }
+
+    try {
+      state.auth = await api("/auth/status");
+    } catch {
+      state.auth = { enabled: false, authenticated: true, username: null };
+    }
+    syncAuthUi();
+    if (state.auth.authenticated) {
+      setTab(state.tab);
+    } else {
+      showAuthGate();
+    }
+
     setInterval(() => {
-      if (document.hidden || document.activeElement?.matches("input, textarea")) return;
+      if (!state.auth.authenticated || document.hidden || document.activeElement?.matches("input, textarea")) return;
       if (state.tab === "dashboard" || state.tab === "requests" || (state.tab === "tools" && state.toolTab === "logs")) {
         refreshCurrent(false);
       }
     }, 2000);
     setInterval(() => {
-      if (!document.hidden && state.tab === "dashboard") refreshCurrent(true);
+      if (state.auth.authenticated && !document.hidden && state.tab === "dashboard") refreshCurrent(true);
     }, 12000);
   });
 
