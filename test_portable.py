@@ -111,3 +111,31 @@ class AttachedTests(unittest.IsolatedAsyncioTestCase):
         scripts = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text(
             encoding="utf-8"))["project"]["scripts"]
         self.assertEqual(scripts["manta"], scripts["mihomo-web"])
+
+
+class InstallerTests(unittest.TestCase):
+    def test_install_and_reject_corruption(self):
+        import gzip
+        import hashlib
+        import io
+        import zipfile
+        from unittest.mock import patch
+        import core_install as core
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("mihomo.exe", b"example")
+        for system, machine, data in [("Windows", "AMD64", buf.getvalue()),
+                                      ("Darwin", "arm64", gzip.compress(b"example")),
+                                      ("Linux", "aarch64", gzip.compress(b"example"))]:
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(core.platform, "system", return_value=system), \
+                    patch.object(core.platform, "machine", return_value=machine), \
+                    patch.object(core.urllib.request, "urlopen") as fetch, \
+                    patch.dict(core.DIGESTS, dict.fromkeys(core.DIGESTS, hashlib.sha256(data).hexdigest())):
+                fetch.side_effect = [io.BytesIO(data), io.BytesIO(b"invalid")]
+                binary = core.install(Path(tmp))
+                self.assertEqual(binary.read_bytes(), b"example")
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    core.install(Path(tmp))
+                self.assertEqual(binary.read_bytes(), b"example")

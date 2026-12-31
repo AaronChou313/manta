@@ -2,7 +2,7 @@
 
 [![Cross-platform tests](https://github.com/AaronChou313/manta/actions/workflows/test.yml/badge.svg)](https://github.com/AaronChou313/manta/actions/workflows/test.yml) · [Apache-2.0](LICENSE)
 
-Run a local Mihomo instance or connect to an existing controller from a browser. Python 3.11+ on macOS, Windows and Linux. No Electron or frontend build required. Install [Mihomo](https://github.com/MetaCubeX/mihomo) separately.
+Run a local Mihomo instance or connect to an existing controller from a browser. Python 3.11+ on macOS, Windows and Linux. No Electron or frontend build required. Use an existing [Mihomo](https://github.com/MetaCubeX/mihomo) binary or install one with `manta --install-core`.
 
 原仓库 `mihomo-web` 已更名为 `manta`。已有检出可执行 `git remote set-url origin https://github.com/AaronChou313/manta.git`。原安装目录、服务名、状态目录和 `mihomo-web` 命令继续可用。
 
@@ -12,8 +12,18 @@ Run a local Mihomo instance or connect to an existing controller from a browser.
 
 ```sh
 python -m pip install git+https://github.com/AaronChou313/manta.git
-manta
 ```
+
+首次启动时任选一种方式。
+
+| 场景 | 命令 |
+|---|---|
+| 同时安装内核并启动 Web 服务 | `manta --install-core` |
+| 复用已安装的内核 | `manta` |
+| 指定内核 | `manta --binary "/path/to/mihomo"` |
+| 下载内核并注册登录自启 | `manta --install-core --install-login` |
+
+`--install-core` 从 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) 下载 Windows、macOS 或 Linux 的 x64 / ARM64 包，校验 SHA-256 后写入当前状态目录的 `bin` 子目录。重复指定会重新下载并替换这份私有内核，不修改系统内核。后续直接运行 `manta`，优先使用私有内核，再查找 PATH。自定义 `--state` 时请保持相同路径。已有运行中的内核请用 `--attach`，避免端口冲突。
 
 打开 <http://127.0.0.1:9787>。仅安装了内核时，确保 mihomo 或 mihomo.exe 在 PATH 中，或运行 `mihomo-web --binary "内核完整路径"`。在「配置」添加可信订阅或 YAML，选择配置后在仪表盘启动。应用程序可使用 127.0.0.1:7890 作为 HTTP 或 SOCKS 代理。不要与已有客户端争用端口。
 

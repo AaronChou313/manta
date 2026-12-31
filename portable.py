@@ -19,6 +19,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     group = p.add_mutually_exclusive_group()
     group.add_argument('--binary', help='Path to a trusted Mihomo executable')
+    group.add_argument('--install-core', action='store_true',
+                       help='Download a verified private Mihomo binary and start Manta')
     group.add_argument('--attach', type=int, metavar='PORT', help='Connect to an existing loopback controller')
     p.add_argument('--secret-file', type=Path)
     p.add_argument('--port', type=int, default=9787)
@@ -29,6 +31,8 @@ def main():
     login.add_argument('--install-login', action='store_true', help='Register a per-user login service')
     login.add_argument('--remove-login', action='store_true', help='Remove the per-user login service')
     args = p.parse_args()
+    if args.install_core and args.remove_login:
+        p.error('--install-core conflicts with --remove-login')
     if args.install_login or args.remove_login:
         if not __package__:
             p.error('Install the package first, then use mihomo-web --install-login')
@@ -41,6 +45,21 @@ def main():
     if args.secret_file and not args.attach:
         p.error('--secret-file requires --attach')
     home = args.state.expanduser().resolve()
+    if not args.attach:
+        if __package__:
+            from . import core_install
+        else:
+            import core_install
+        private = core_install.private_binary(home)
+        if args.install_core:
+            try:
+                private = core_install.install(home)
+            except (OSError, ValueError) as exc:
+                p.error(f'Mihomo installation failed: {exc}')
+            print(f'Installed Mihomo {core_install.VERSION} in {private}', flush=True)
+        binary = shutil.which(args.binary or (str(private) if private.is_file() else 'mihomo'))
+        if not binary:
+            p.error('Mihomo not found. Use --install-core, --binary PATH or --attach PORT')
     if args.install_login:
         options = ['--port', str(args.port), '--state', str(home)]
         if args.attach:
@@ -48,9 +67,6 @@ def main():
             if args.secret_file:
                 options.extend(['--secret-file',str(args.secret_file.resolve(strict=True))])
         else:
-            binary = shutil.which(args.binary or 'mihomo')
-            if not binary:
-                p.error('Specify --binary PATH')
             options.extend(['--binary',str(Path(binary).resolve()),'--mixed-port',str(args.mixed_port),
                             '--controller-port',str(args.controller_port)])
         return register(options)
@@ -63,9 +79,6 @@ def main():
             headers['Authorization'] = 'Bearer ' + args.secret_file.read_text(encoding='utf-8').strip()
         mixed_port = 0
     else:
-        binary = shutil.which(args.binary or 'mihomo')
-        if not binary:
-            p.error('Mihomo not found. Use --binary PATH or --attach PORT')
         mixed_port = args.mixed_port
         if __package__:
             from . import daemon
