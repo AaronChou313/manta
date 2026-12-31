@@ -166,3 +166,24 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await profiles.update_profile(pid, None, None, 'rules: [rejected]')
             self.assertEqual(row, profiles.load_library()['items'][pid])
+
+
+class PriorityTests(unittest.TestCase):
+    def test_preserve_separate_priority_rules(self):
+        import os
+        from unittest.mock import patch
+        import attached
+        import yaml
+        with tempfile.TemporaryDirectory() as d, patch.object(attached.subprocess, 'run'):
+            path = Path(d)/'config.yaml'
+            path.write_text("rules: ['MATCH,DIRECT']\n")
+            with patch.dict(os.environ, MANTA_CONFIG=str(path), MANTA_PRIORITY="1"):
+                for action, text in [('priority', '["DOMAIN,example.org,DIRECT"]'),
+                                     ('rules', '["MATCH,REJECT"]')]:
+                    staged = attached.prepare(action, attached.status()['version'], text)
+                    staged.replace(path)
+                self.assertEqual(yaml.safe_load(path.read_bytes())['rules'],
+                                 ['DOMAIN,example.org,DIRECT', 'MATCH,REJECT'])
+                self.assertEqual(attached.status()['rules'], ['MATCH,REJECT'])
+                staged = attached.prepare('priority', attached.status()['version'], '[]')
+                self.assertEqual(yaml.safe_load(staged.read_bytes())['rules'], ['MATCH,REJECT'])

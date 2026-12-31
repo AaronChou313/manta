@@ -1,0 +1,29 @@
+# Manta
+
+[中文](README.md) · [Releases](https://github.com/AaronChou313/manta/releases)
+
+Manta is a self-hosted web panel for Mihomo. One process serves the browser UI and manages a private core or attaches to an existing controller. No desktop app or Python runtime is required for release binaries.
+
+## Install
+
+Download the executable for your OS and CPU. Compare its SHA-256 with SHA256SUMS. Rename it to `manta` or `manta.exe`. On Unix, run `chmod +x manta`. The binaries are unsigned. Alternatively download and inspect the release installer, then run `sh setup.sh --install-core` or `.\setup.ps1 --install-core`. Without arguments these scripts only install the panel under ~/.local/bin or %LOCALAPPDATA%/Manta.
+
+- First run: `./manta --install-core` downloads a pinned upstream core, checks its archive and launches the panel. Later, use `./manta`.
+- Existing executable: `./manta --binary /absolute/path/to/mihomo`.
+- Running core: `./manta --attach 9090 --secret-file /path/to/key`. Use a loopback controller and a file containing only its secret. No managed core starts in this mode.
+
+Open http://127.0.0.1:9787. On Windows use `.\manta.exe` instead of `./manta`. Stop the foreground process before registering login startup with the same options and `--install-login`. Use `--remove-login` to unregister. The panel uses a per-user systemd unit, LaunchAgent or Windows Startup shortcut. Keep the binary at a stable path. Close any running copy before replacing it.
+
+## Profiles and networking
+
+Under 配置, import a trusted URL or YAML, select the profile, then start the core on 仪表盘. Edit the full source or add priority rules, one per line. Scheduled downloads replace the source and preserve priority rules. Set 1–720 hours, or 0 for manual updates. Restore one of five previous revisions to recover source and rules and pause updates. The subscription URL stays unchanged. Managed listeners, credentials and TUN settings take precedence over YAML.
+
+By default the UI and controller listen on loopback. Use SSH forwarding for remote access. Anyone with panel access can read managed profiles and change networking. Protect the state directory (~/.config/mihomo-web/portable or --state) and backups. Do not run the web service as root.
+
+Opt in to user proxy controls with --desktop-proxy (macOS, Windows Internet Settings or GNOME). --manage-tun exposes a switch only for an already capable managed core. It grants no privileges and installs no drivers. Keep a separate recovery channel before changing routes. Other clients may conflict. Use --attach for an existing system service.
+
+Attached mode leaves profile ownership with the original service. MANTA_CONFIG opts into editing rules on one absolute file, MANTA_BINARY sets the validator, MANTA_REFRESH points to a trusted Python refresh hook, MANTA_PYTHON selects its interpreter in packaged mode. MANTA_PRIORITY=1 requires a hook that copies x-manta-priority from the previous local file and prepends it exactly once to incoming rules. Never trust that field from an upstream feed.
+
+## Build
+
+Use a clean Python 3.12 virtual environment. Run `python -m pip install . pyinstaller==6.22.3`, `python -m unittest discover -v`, `python .github/build.py` and `python .github/smoke.py` with Mihomo on PATH. Each OS builds its own binary.

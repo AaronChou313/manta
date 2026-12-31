@@ -1,12 +1,26 @@
 # Manta
 
+[English](README.en.md) · [下载发行包](https://github.com/AaronChou313/manta/releases)
+
 [![Cross-platform tests](https://github.com/AaronChou313/manta/actions/workflows/test.yml/badge.svg)](https://github.com/AaronChou313/manta/actions/workflows/test.yml) · [Apache-2.0](LICENSE)
 
 Run a local Mihomo instance or connect to an existing controller from a browser. Python 3.11+ on macOS, Windows and Linux. No Electron or frontend build required. Use an existing [Mihomo](https://github.com/MetaCubeX/mihomo) binary or install one with `manta --install-core`.
 
 原仓库 `mihomo-web` 已更名为 `manta`。已有检出可执行 `git remote set-url origin https://github.com/AaronChou313/manta.git`。原安装目录、服务名、状态目录和 `mihomo-web` 命令继续可用。
 
-## 快速开始
+## 单文件部署
+
+从发行页下载对应系统与架构的可执行文件，用 SHA256SUMS 核对摘要。二进制未签名。Windows 重命名为 manta.exe 后执行 `.\manta.exe --install-core`。Linux 或 macOS 重命名为 manta 后执行 `chmod +x manta` 和 `./manta --install-core`。以后直接启动，无需重复安装内核。
+
+也可以下载并检查发行页的安装脚本，执行 `sh setup.sh --install-core` 或 `.\setup.ps1 --install-core`。不传参数仅安装面板到 ~/.local/bin 或 %LOCALAPPDATA%/Manta。升级前先停止旧实例，保留状态目录。
+
+## 配置与更新
+
+独立托管模式支持编辑完整 YAML 原文、按小时更新（1–720，0 关闭），保留最近五次变更。优先规则每行一条，下载后置于上游规则之前。恢复历史会还原原文和优先规则，保留当前订阅地址并暂停自动更新。监听端口、密钥及网络开关由管理器控制。
+
+`--desktop-proxy` 开放 Windows 用户代理、macOS 当前网络服务或 GNOME 代理开关。`--manage-tun` 仅为已有相应权限的内核开放 TUN 开关，初始关闭，不自动提权或安装驱动。不要以管理员身份运行面板。切换网络前保留独立救援通道。
+
+## 从源码安装
 
 在已安装 Python 和 Git 的终端执行。建议使用独立环境，或用 pipx install 替代下面的 pip install。
 
@@ -33,7 +47,7 @@ python -m pip install git+https://github.com/AaronChou313/manta.git
 | 已有内核 | `mihomo-web --attach 9090 --secret-file "密钥文件路径"` | 使用已有 external-controller 的回环端口。文件仅放密钥原文。无密钥时省略该参数。读取代理提供方、连接和规则，允许测速、切换策略和断开连接。保留原服务的配置和生命周期管理权 |
 | Mac 系统 TUN | 见下方独立安装步骤 | 专用特权守护程序，不与上面两种方式同时占用同一端口 |
 
-通用模式只监听回环，不修改系统代理、TUN 或防火墙。已有内核无法通过标准控制接口还原原始订阅链接，外部模式仅展示内核报告的提供方。控制器应绑定 127.0.0.1 并设置密钥。远程访问推荐使用 SSH 本地端口转发。请勿将控制台直接公开。
+通用模式默认只监听回环，不修改系统代理、TUN 或防火墙。已有内核无法通过标准控制接口还原原始订阅链接，外部模式仅展示内核报告的提供方。控制器应绑定 127.0.0.1 并设置密钥。远程访问推荐使用 SSH 本地端口转发。请勿将控制台直接公开。
 
 默认配置目录为 `~/.config/mihomo-web/portable`。用 `--state` 指定独立目录，`--port` 修改网页端口，托管模式可用 `--mixed-port`、`--controller-port` 修改默认 7890、19090。每个实例使用单独目录和端口。不要分享状态目录。运行 `mihomo-web --help` 查看参数。
 
@@ -41,8 +55,8 @@ python -m pip install git+https://github.com/AaronChou313/manta.git
 
 确认前台运行正常后，先用 Ctrl+C 退出，再将同一组启动参数附在 `mihomo-web --install-login` 后。使用 `mihomo-web --remove-login` 取消。保留 Python 环境、内核和密钥文件的安装路径。不要使用管理员账号运行通用模式。
 
-- macOS 使用用户 LaunchAgent，Linux 使用 systemd 用户服务，注册后立即启动。Linux 可用 `journalctl --user -u mihomo-web` 查看日志。
-- Windows 在当前用户启动文件夹创建快捷方式，使用 pythonw.exe，下次登录生效。删除快捷方式不会终止当前进程。
+- macOS 使用用户 LaunchAgent，Linux 使用 systemd 用户服务，注册后立即启动。Linux 可用 `journalctl --user -u manta-portable` 查看日志。
+- Windows 在当前用户启动文件夹创建快捷方式，源码安装使用 pythonw.exe，打包版直接启动可执行文件，下次登录生效。删除快捷方式不会终止当前进程。
 - 这些是登录启动项，未登录的服务器需自行配置用户服务的持久化。Mac 系统 TUN 安装请使用下节的专用方案。
 
 ## macOS 专用系统服务
@@ -108,3 +122,5 @@ uv pip install --python .venv/bin/python -r requirements.txt
 仅在可信管理环境启用。浏览器可以读取和修改分流规则。配置旁的 url 文件仅提取主机名展示。
 备份 config.previous 含完整凭据，请限制目录权限。恢复会交换当前配置与上一版。更新订阅可能覆盖手动规则。
 Unix 编辑时独占 config.lock，定时任务与刷新脚本应使用同一个 flock。Windows 请避免其他写入器并发修改配置。
+
+打包版刷新钩子需要 Python，可用 MANTA_PYTHON 指定。MANTA_PRIORITY=1 仅用于支持优先规则的钩子。刷新时忽略远端 x-manta-priority，从本地旧配置读取该字段并前置到新规则一次。

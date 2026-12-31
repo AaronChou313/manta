@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 for f in SHA256SUMS "$asset"; do
   curl -fsSL --proto '=https' --proto-redir '=https' "$base/$f" -o "$tmp/$f"
 done
-(cd "$tmp"; grep "  $asset$" SHA256SUMS | shasum -a 256 -c -)
+(cd "$tmp"; if command -v sha256sum >/dev/null; then grep "  $asset$" SHA256SUMS | sha256sum -c -; else grep "  $asset$" SHA256SUMS | shasum -a 256 -c -; fi)
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$tmp/$asset" "$HOME/.local/bin/manta.new"
 mv -f "$HOME/.local/bin/manta.new" "$HOME/.local/bin/manta"

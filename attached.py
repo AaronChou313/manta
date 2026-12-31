@@ -34,9 +34,13 @@ def status():
         return None
     raw = path.read_bytes()
     doc = yaml.safe_load(raw)
+    priority = doc.get("x-manta-priority", []) if os.getenv("MANTA_PRIORITY") == "1" else None
+    rules = doc.get("rules", [])
+    if priority and rules[:len(priority)] == priority:
+        rules = rules[len(priority):]
     url = path.parent / "url"
     return dict(count=len(doc.get("proxies", [])), updated=path.stat().st_mtime,
-                version=hashlib.sha256(raw).hexdigest(), rules=doc.get("rules", []),
+                version=hashlib.sha256(raw).hexdigest(), rules=rules, priority=priority,
                 backup=path.with_suffix(".previous").is_file(),
                 refresh=bool(os.getenv("MANTA_REFRESH")),
                 host=urlsplit(url.read_text().strip()).hostname if url.is_file() else None)
@@ -71,12 +75,25 @@ def prepare(action, version, text):
         return False
     if action == "restore":
         raw = backup.read_bytes()
-    elif action == "rules":
+    elif action in ("rules", "priority"):
+        if action == "priority" and os.getenv("MANTA_PRIORITY") != "1":
+            raise ValueError("刷新脚本未启用优先规则")
         rules = yaml.safe_load(text)
-        if not isinstance(rules, list) or not rules or not all(isinstance(r, str) for r in rules):
+        if not isinstance(rules, list) or (not rules and action == "rules") or not all(isinstance(r, str) for r in rules):
             raise ValueError("需要非空 YAML 字符串列表")
         doc = yaml.safe_load(original)
-        doc["rules"] = rules
+        priority = doc.get("x-manta-priority", []) if os.getenv("MANTA_PRIORITY") == "1" else []
+        if action == "priority":
+            base = doc["rules"]
+            if base[:len(priority)] != priority:
+                raise ValueError("优先规则与配置不一致")
+            doc["rules"] = rules + base[len(priority):]
+            if rules:
+                doc["x-manta-priority"] = rules
+            else:
+                doc.pop("x-manta-priority", None)
+        else:
+            doc["rules"] = priority + rules
         raw = yaml.safe_dump(doc, allow_unicode=True, sort_keys=False).encode()
     else:
         raise ValueError("未知操作")

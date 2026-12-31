@@ -27,8 +27,8 @@
       b.disabled = true;
       try {
         await api("/profiles/" + encodeURIComponent(existing.id) + "/restore/" + b.dataset.stamp, {method:"POST"});
-        closeModal();
         state.profiles = await api("/profiles");
+        closeModal();
         render();
         toast("已恢复，自动更新已暂停");
       } catch(e) { toast(e.message,true); }
@@ -57,8 +57,8 @@
         } else {
           await api("/profiles", { method: "POST", body });
         }
-        closeModal();
         state.profiles = await api("/profiles");
+        closeModal();
         render();
         toast("配置已保存");
       } catch (e) { toast(e.message, true); }
@@ -80,6 +80,7 @@
           <div class="card-sub">${m.count} 条代理记录 · ${m.rules.length} 条规则 · 文件更新于 ${new Date(m.updated * 1000).toLocaleString()}</div>
           <div class="profile-actions">
             ${m.refresh ? '<button class="pill-btn primary" data-op="refresh">更新订阅</button>' : ""}
+            ${m.priority ? '<button class="pill-btn" data-op="priority">优先规则</button>' : ""}
             <button class="pill-btn" data-op="rules">编辑规则</button>
             ${m.backup ? '<button class="pill-btn" data-op="restore">恢复上一版</button>' : ""}
           </div></section>` : '<p class="card-sub">只读接管 · 订阅由原服务管理</p>'}
@@ -93,7 +94,7 @@
         try {
           const result = await api("/attached", {method:"POST", timeout:180000,
             body:{action, version:m.version, text}});
-          if (action === "rules") closeModal();
+          if (action === "rules" || action === "priority") closeModal();
           state.profiles = await api("/profiles");
           render();
           toast(result.changed ? "已更新并加载配置" : "配置没有变化");
@@ -102,15 +103,15 @@
       }
       root.querySelectorAll("[data-op]").forEach(button => button.onclick = () => {
         const action = button.dataset.op;
-        if (action === "rules") {
-          openModal(`<h2>分流规则</h2><p class="card-sub">按顺序匹配。订阅更新可能覆盖本次修改。</p>
+        if (action === "rules" || action === "priority") {
+          openModal(`<h2>${action === "priority" ? "优先规则" : "分流规则"}</h2><p class="card-sub">${action === "priority" ? "每行一条 YAML 列表项，更新订阅后保留。清空可移除。" : "按顺序匹配。订阅更新可能覆盖本次修改。"}</p>
             <div class="form-field"><textarea aria-label="规则 YAML" id="rulesYaml" rows="14" spellcheck="false"></textarea></div>
             <div class="profile-actions"><button class="pill-btn" id="cancelRules">取消</button>
             <button class="pill-btn primary" id="saveRules">校验并应用</button></div>`);
           const editor = document.getElementById("rulesYaml");
-          editor.value = m.rules.map(r => "- " + JSON.stringify(r)).join("\n");
+          editor.value = m[action].map(r => "- " + JSON.stringify(r)).join("\n");
           document.getElementById("cancelRules").onclick = closeModal;
-          document.getElementById("saveRules").onclick = e => apply(action, e.target, editor.value);
+          document.getElementById("saveRules").onclick = e => apply(action, e.target, editor.value.trim() || "[]");
         } else if (action !== "restore" || confirm("恢复上一版完整配置并重新加载？")) {
           apply(action, button);
         }

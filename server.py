@@ -389,7 +389,7 @@ async def get_logs():
 
 
 class AttachedAction(BaseModel):
-    action: Literal["refresh", "rules", "restore"]
+    action: Literal["refresh", "rules", "priority", "restore"]
     version: str = Field(pattern="^[a-f0-9]{64}$")
     text: str = Field(default="", max_length=262144)
 
