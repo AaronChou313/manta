@@ -330,3 +330,16 @@ button { cursor: pointer; border: none; background: transparent; }
 .proxy-actions [hidden] { display:none; }
 .proxy-delay.builtin { cursor:default; color:var(--text-dim); background:transparent; padding-inline:0; min-width:0; }
 @media(max-width:720px) { #btnGroupDelay[hidden] + #btnAllDelay { grid-column:1/-1; } }
+
+.brand-badge { display:inline-flex; align-items:center; gap:7px; font-size:15px; font-weight:700; color:var(--text); }
+.modal-box { max-height:90dvh; overflow:auto; overscroll-behavior:contain; }
+.modal-box:has(#pfText), .modal-box:has(#rulesYaml) { max-width:780px; }
+.modal-box textarea { font:13px/1.6 ui-monospace,monospace; tab-size:2; resize:vertical; }
+.modal-box details { margin:12px 0; cursor:pointer; }
+.modal-box summary { margin-bottom:8px; }
+@media(max-width:600px) {
+  .modal-box { padding:16px; }
+  .modal-box input,.modal-box textarea { font-size:16px; }
+  .profile-card { min-width:0; overflow-wrap:anywhere; }
+  .profile-actions button { min-height:40px; }
+}

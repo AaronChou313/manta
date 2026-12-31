@@ -1,6 +1,7 @@
 """Profile library & subscription management for standalone Mac Mihomo Web."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -132,6 +133,10 @@ def summarize_profile(pid: str, row: dict[str, Any], active_id: str | None) -> d
         "updated": row.get("updated") or 0,
         "usage": usage,
         "counts": counts,
+        "interval": row.get("interval", 0),
+        "overrides": row.get("overrides", []),
+        "failed": row.get("failed", False),
+        "history": [v["updated"] for v in row.get("history", [])],
     }
 
 
@@ -151,7 +156,67 @@ async def validate_and_apply(text: str, apply_now: bool) -> dict[str, Any]:
     return parsed
 
 
-async def create_profile(name: str, url: str | None, text: str | None) -> dict[str, Any]:
+def effective(source, overrides):
+    if not overrides:
+        return source
+    doc = parse_yaml_config(source)
+    rules = doc.get("rules", ["MATCH,DIRECT"])
+    if not isinstance(rules, list):
+        raise HTTPException(422, "rules 必须是列表")
+    doc["rules"] = overrides + rules
+    return yaml.safe_dump(doc, allow_unicode=True, sort_keys=False)
+
+
+async def replace_source(data, pid, source, overrides):
+    row = data["items"][pid]
+    before = row.get("overrides", [])
+    if (source, overrides) == (row["source"], before):
+        return False
+    await validate_and_apply(effective(source, overrides), data.get("active") == pid)
+    old = dict(source=row["source"], overrides=before, updated=row["updated"])
+    row.update(source=source, overrides=overrides, history=[old] + row.get("history", [])[:4])
+    return True
+
+
+async def restore(pid, stamp):
+    data = load_library()
+    row = data["items"].get(pid, {})
+    old = next((v for v in row.get("history", []) if v["updated"] == stamp), None)
+    if not old:
+        raise HTTPException(409, "版本已变化，请刷新")
+    await replace_source(data, pid, old["source"], old["overrides"])
+    row.update(updated=time.time(), interval=0)
+    save_library(data)
+    return {"ok": True}
+
+
+async def scheduled(lock):
+    while True:
+        await asyncio.sleep(60)
+        try:
+            items = load_library()["items"]
+        except HTTPException:
+            continue
+        for pid in items:
+            async with lock:
+                try:
+                    row = load_library()["items"].get(pid, {})
+                    hours = row.get("interval")
+                    if not hours or not row.get("url"):
+                        continue
+                    if time.time() < max(row["updated"], row.get("attempt", 0)) + hours * 3600:
+                        continue
+                    await refresh_profile(pid)
+                except Exception:
+                    try:
+                        data = load_library()
+                        data["items"][pid].update(failed=True, attempt=time.time())
+                        save_library(data)
+                    except (HTTPException, KeyError, OSError):
+                        continue
+
+
+async def create_profile(name: str, url: str | None, text: str | None, interval=None, overrides=None) -> dict[str, Any]:
     usage: dict[str, Any] = {}
     clean_url = (url or "").strip() or None
     if clean_url and not text:
@@ -160,12 +225,13 @@ async def create_profile(name: str, url: str | None, text: str | None) -> dict[s
         source = text
     else:
         raise HTTPException(422, "请提供订阅链接或 YAML 配置文本")
-    await validate_and_apply(source, apply_now=False)
+    await validate_and_apply(effective(source, overrides or []), apply_now=False)
     data = load_library()
     pid = uuid.uuid4().hex
-    label = (name or "").strip() or (urlsplit(clean_url).path.rsplit("/", 1)[-1] if clean_url else f"配置 {len(data['items']) + 1}")
+    label = (name or "").strip() or (urlsplit(clean_url).hostname if clean_url else f"配置 {len(data['items']) + 1}")
     data["items"][pid] = {
         "name": label,
+        "interval": interval or 0, "overrides": overrides or [],
         "source": source,
         "url": clean_url,
         "usage": usage,
@@ -175,7 +241,7 @@ async def create_profile(name: str, url: str | None, text: str | None) -> dict[s
     return summarize_profile(pid, data["items"][pid], data.get("active"))
 
 
-async def update_profile(pid: str, name: str | None, url: str | None, text: str | None) -> dict[str, Any]:
+async def update_profile(pid: str, name: str | None, url: str | None, text: str | None, interval=None, overrides=None) -> dict[str, Any]:
     data = load_library()
     row = data["items"].get(pid)
     if not row:
@@ -187,8 +253,9 @@ async def update_profile(pid: str, name: str | None, url: str | None, text: str 
         new_source = text
     elif new_url and new_url != row.get("url"):
         new_source, usage = await download_subscription(new_url)
-    if new_source != row["source"]:
-        await validate_and_apply(new_source, apply_now=(data.get("active") == pid))
+    await replace_source(data, pid, new_source, row.get("overrides", []) if overrides is None else overrides)
+    if interval is not None:
+        row["interval"] = interval if new_url else 0
     if name is not None and name.strip():
         row["name"] = name.strip()
     row["url"] = new_url
@@ -204,7 +271,7 @@ async def activate_profile(pid: str) -> dict[str, Any]:
     row = data["items"].get(pid)
     if not row:
         raise HTTPException(404, "配置不存在")
-    await validate_and_apply(row["source"], apply_now=True)
+    await validate_and_apply(effective(row["source"], row.get("overrides")), apply_now=True)
     data["active"] = pid
     save_library(data)
     return {"ok": True, "active": pid}
@@ -218,10 +285,8 @@ async def refresh_profile(pid: str) -> dict[str, Any]:
     if not row.get("url"):
         raise HTTPException(400, "此配置没有远程订阅地址")
     new_source, usage = await download_subscription(row["url"])
-    changed = new_source != row.get("source")
-    if changed:
-        await validate_and_apply(new_source, apply_now=(data.get("active") == pid))
-    row["source"] = new_source
+    changed = await replace_source(data, pid, new_source, row.get("overrides", []))
+    row["failed"] = False
     row["usage"] = usage
     row["updated"] = time.time()
     save_library(data)

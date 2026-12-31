@@ -27,10 +27,14 @@ def main():
     p.add_argument('--mixed-port', type=int, default=7890)
     p.add_argument('--controller-port', type=int, default=19090)
     p.add_argument('--state', type=Path, default=Path.home()/'.config/mihomo-web/portable')
+    p.add_argument('--desktop-proxy', action='store_true', help='Enable user desktop proxy controls')
+    p.add_argument('--manage-tun', action='store_true', help='Allow TUN controls for a capable core (initially off)')
     login = p.add_mutually_exclusive_group()
     login.add_argument('--install-login', action='store_true', help='Register a per-user login service')
     login.add_argument('--remove-login', action='store_true', help='Remove the per-user login service')
     args = p.parse_args()
+    if args.attach and (args.desktop_proxy or args.manage_tun):
+        p.error('Network switches require managed mode')
     if args.install_core and args.remove_login:
         p.error('--install-core conflicts with --remove-login')
     if args.install_login or args.remove_login:
@@ -69,6 +73,10 @@ def main():
         else:
             options.extend(['--binary',str(Path(binary).resolve()),'--mixed-port',str(args.mixed_port),
                             '--controller-port',str(args.controller_port)])
+        if args.desktop_proxy:
+            options.append('--desktop-proxy')
+        if args.manage_tun:
+            options.append('--manage-tun')
         return register(options)
     os.environ.update(MIHOMO_WEB_STATE=str(home), MIHOMO_WEB_PORT=str(args.port),
                       MIHOMO_WEB_HOSTS='127.0.0.1')
@@ -84,7 +92,8 @@ def main():
             from . import daemon
         else:
             import daemon
-        engine = daemon.Engine(home/'engine', Path(binary).resolve(), False, mixed_port, args.controller_port)
+        engine = daemon.Engine(home/'engine', Path(binary).resolve(), False, mixed_port, args.controller_port,
+                               desktop=args.desktop_proxy, tun_control=args.manage_tun)
     try:
         if __package__:
             from . import server
@@ -94,7 +103,12 @@ def main():
         server.main()
     finally:
         if engine:
-            engine.stop()
+            try:
+                if 'proxy_backup' in engine.state:
+                    daemon.system_proxy.desktop_toggle(engine.state, False, engine.mixed_port)
+                    engine.write_config()
+            finally:
+                engine.stop()
 
 
 async def request(method, path, timeout, **kwargs):
@@ -104,8 +118,6 @@ async def request(method, path, timeout, **kwargs):
             from . import daemon
         else:
             import daemon
-        if path == '/engine/control' and kwargs['json'].get('action') == 'settings':
-            raise HTTPException(409, '托管模式不修改系统网络设置')
         if kwargs.get('params'):
             path += '?' + str(httpx.QueryParams(kwargs['params']))
         try:

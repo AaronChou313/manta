@@ -139,3 +139,30 @@ class InstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "SHA-256"):
                     core.install(Path(tmp))
                 self.assertEqual(binary.read_bytes(), b"example")
+
+
+class LibraryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_restore_overrides_and_limit(self):
+        from unittest.mock import patch, AsyncMock
+        import profiles
+        import yaml
+        with tempfile.TemporaryDirectory() as d, patch.object(profiles, 'LIBRARY_PATH', Path(d)/'library'), \
+                patch.object(profiles, 'validate_and_apply', new_callable=AsyncMock) as check:
+            p = await profiles.create_profile('test', 'https://example.org', 'rules: [DIRECT]', 6, ['MATCH,DIRECT'])
+            pid = p['id']
+            await profiles.activate_profile(pid)
+            for i in range(7):
+                await profiles.update_profile(pid, None, None, f'rules: [rule{i}]')
+            with patch.object(profiles, 'download_subscription', return_value=('rules: [remote]', {})):
+                await profiles.refresh_profile(pid)
+            self.assertEqual(yaml.safe_load(check.await_args.args[0])['rules'], ['MATCH,DIRECT', 'remote'])
+            versions = profiles.list_profiles()['items'][0]['history']
+            self.assertEqual(len(versions), 5)
+            await profiles.restore(pid, versions[0])
+            row = profiles.load_library()['items'][pid]
+            self.assertEqual(row['source'], 'rules: [rule6]')
+            self.assertEqual(row['interval'], 0)
+            check.side_effect = ValueError()
+            with self.assertRaises(ValueError):
+                await profiles.update_profile(pid, None, None, 'rules: [rejected]')
+            self.assertEqual(row, profiles.load_library()['items'][pid])

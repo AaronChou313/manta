@@ -112,7 +112,8 @@ def clash_connected():
 
 
 class Engine:
-    def __init__(self, home, binary, system_tun, mixed_port, controller_port, validate_only=False):
+    def __init__(self, home, binary, system_tun, mixed_port, controller_port, validate_only=False, *, desktop=False, tun_control=False):
+        self.desktop, self.tun_control = desktop, tun_control
         self.home, self.binary = home, binary
         self.system_tun, self.mixed_port, self.controller_port = system_tun, mixed_port, controller_port
         self.lock = threading.RLock()
@@ -151,6 +152,11 @@ class Engine:
                          system_tun=self.system_tun, mixed_port=self.mixed_port, controller_port=self.controller_port)
 
         cfg['tun']['enable'] = cfg['tun']['enable'] and self.state.get('tun_enable', True)
+        if self.tun_control and self.state.get('tun_enable') and cfg['mixed-port']:
+            cfg['tun'].update(enable=bool(self.state['enabled'] if enabled is None else enabled),
+                              **{'auto-route': True, 'auto-detect-interface': True,
+                                 'dns-hijack': ['any:53'] if cfg['dns'].get('enable') else [],
+                                 'route-exclude-address': EXCLUDES})
         if self.state.get('allow_lan'):
             cfg.update({'allow-lan':True, 'bind-address':'*',
                         'lan-allowed-ips':['127.0.0.0/8','::1/128'] + LAN})
@@ -192,7 +198,10 @@ class Engine:
 
     def status(self):
         return dict(ready=self.running(), enabled=self.state['enabled'], tun=self.system_tun and self.state.get('tun_enable',True) and self.state['enabled'],
-                    settings_supported=self.system_tun, system_proxy=system_proxy.active(self.mixed_port) if self.system_tun else False,
+                    settings_supported=self.system_tun or self.desktop or self.tun_control,
+                    proxy_control=self.system_tun or self.desktop, tun_control=self.system_tun or self.tun_control,
+                    lan_control=self.system_tun and bool(LAN),
+                    system_proxy=system_proxy.active(self.mixed_port) if self.system_tun else 'proxy_backup' in self.state,
                     configured=bool(self.state['source']), revision=digest(self.state),
                     config_revision=digest(self.state['source']), mixed_port=self.mixed_port,
                     pid=self.process.pid if self.running() else None)
@@ -222,10 +231,14 @@ class Engine:
                 raise ValueError('请先启动内核')
             if not set(settings) <= {'system_proxy','tun_enable','allow_lan'} or any(type(v) is not bool for v in settings.values()):
                 raise ValueError('无效设置')
+            if not self.system_tun:
+                allowed = ({'system_proxy'} if self.desktop else set()) | ({'tun_enable'} if self.tun_control else set())
+                if not set(settings) <= allowed and settings != {'tun_enable': False}:
+                    raise ValueError('未授权修改此系统设置')
             if 'system_proxy' in settings:
                 if len(settings)!=1:
                     raise ValueError('请单独修改系统代理')
-                system_proxy.toggle(self.state, settings['system_proxy'], self.mixed_port)
+                (system_proxy.toggle if self.system_tun else system_proxy.desktop_toggle)(self.state, settings['system_proxy'], self.mixed_port)
                 self.write_config()
                 return self.status()
             if settings.get('allow_lan') and not LAN:
@@ -239,7 +252,7 @@ class Engine:
             self.state['enabled'] = True
         elif action == 'disable':
             if 'proxy_backup' in self.state:
-                system_proxy.toggle(self.state, False, self.mixed_port)
+                (system_proxy.toggle if self.system_tun else system_proxy.desktop_toggle)(self.state, False, self.mixed_port)
             self.state['enabled'] = False
         elif action == 'apply':
             if not isinstance(body.get('source'), dict):

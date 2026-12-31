@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+ <defs><linearGradient id="wing" x2=".8" y2="1"><stop stop-color="#72f6dd"/><stop offset="1" stop-color="#6393ff"/></linearGradient></defs>
+ <rect width="64" height="64" rx="17" fill="#102941"/>
+ <path fill="url(#wing)" d="M4 17Q15 17 24 22L27 13Q32 21 37 13L40 22Q49 17 60 17Q49 26 45 34Q42 40 34 42L32 56L30 42Q22 40 19 34Q15 26 4 17"/>
+ <path fill="#163655" d="M17 24L32 30L47 24L32 36Z"/>
+</svg>

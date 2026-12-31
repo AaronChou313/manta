@@ -241,8 +241,10 @@
       power.disabled = true;
       power.title = "外部内核由原服务管理";
     }
-    if (!d.settings_supported || !d.running) {
+    {
       for (const id of ["swSystemProxy","swTun","swLan"]) {
+        const key = {swTun:"tun",swLan:"lan",swSystemProxy:"proxy"}[id];
+        if (d.running && d.controls?.includes(key)) continue;
         const button = document.getElementById(id);
         button.disabled = true;
         button.title = d.running ? "由原服务或操作系统管理" : "请先启动内核";

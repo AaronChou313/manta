@@ -15,7 +15,8 @@ def unit_arg(value):
 def register(args, remove=False):
     home = Path.home()
     python = Path(sys.executable)
-    command = [str(python), '-m', 'mihomo_web', *args]
+    frozen = getattr(sys, 'frozen', False)
+    command = [str(python), *args] if frozen else [str(python), '-m', 'mihomo_web', *args]
     if sys.platform == 'darwin':
         label = 'local.mihomo-web.portable'
         file = home/'Library/LaunchAgents'/(label+'.plist')
@@ -29,7 +30,7 @@ def register(args, remove=False):
                          KeepAlive=True,ThrottleInterval=15,StandardErrorPath=str(home/'Library/Logs/mihomo-web.log'))))
         subprocess.run(['launchctl','bootstrap',domain,str(file)],check=True)
     elif sys.platform == 'win32':
-        exe = python.with_name('pythonw.exe')
+        exe = python if frozen else python.with_name('pythonw.exe')
         script = "$p=Join-Path ([Environment]::GetFolderPath('Startup')) 'Mihomo Web.lnk';"
         if remove:
             script += "Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue"
@@ -41,7 +42,7 @@ def register(args, remove=False):
         subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],check=True,
                        env=dict(os.environ,MW_EXE=str(exe),MW_ARGS=subprocess.list2cmdline(command[1:])))
     elif sys.platform == 'linux':
-        file = home/'.config/systemd/user/mihomo-web.service'
+        file = home/'.config/systemd/user/manta-portable.service'
         def ctl(*parts):
             subprocess.run(['systemctl','--user',*parts],check=True)
         if remove:

@@ -62,7 +62,8 @@ def prepare(action, version, text):
         script = Path(os.environ["MANTA_REFRESH"])
         if not script.is_absolute():
             raise ValueError("需要刷新脚本的绝对路径")
-        subprocess.run([sys.executable, str(script)], cwd=path.parent, check=True,
+        python = os.environ.get("MANTA_PYTHON", "python3" if getattr(sys, "frozen", False) else sys.executable)
+        subprocess.run([python, str(script)], cwd=path.parent, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=150)
         if original != path.read_bytes():
             write(backup, original)

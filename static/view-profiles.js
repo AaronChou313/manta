@@ -7,20 +7,47 @@
     openModal(`
       <h2 style="font-size:18px;margin-bottom:16px">${existing ? "编辑配置" : "导入订阅 / 配置"}</h2>
       <div class="form-field"><label>名称</label><input id="pfName" value="${esc(existing?.name || "")}" placeholder="例如：My subscription" /></div>
-      <div class="form-field"><label>订阅地址（可选）</label><input id="pfUrl" value="${esc(existing?.url || "")}" placeholder="https://example.org/profile.yaml" /></div>
-      <div class="form-field"><label>YAML 内容（留空则自动拉取上方订阅）</label><textarea id="pfText" rows="7" placeholder="粘贴标准 Clash / Mihomo YAML…"></textarea></div>
+      <div class="form-field"><label>订阅地址（可选）</label><input type="password" autocomplete="off" id="pfUrl" value="${esc(existing?.url || "")}" placeholder="https://example.org/profile.yaml" /></div>
+      <div class="form-field"><label>完整 YAML · 更新订阅会替换原文</label><textarea id="pfText" rows="10" spellcheck="false" placeholder="粘贴标准 Clash / Mihomo YAML…"></textarea></div>
+      <div class="form-field"><label>优先规则 · 每行一条，订阅更新后保留</label>
+        <textarea id="pfRules" rows="3" placeholder="DOMAIN,example.org,DIRECT"></textarea></div>
+      <div class="form-field"><label>自动更新间隔（小时，0 关闭）</label>
+        <input id="pfHours" type="number" min="0" max="720" value="${existing?.interval || 0}"></div>
+      ${existing?.history?.length ? `<details><summary>历史版本 · 恢复后暂停自动更新</summary>
+        <div class="profile-actions">${existing.history.map(t => `<button class="pill-btn" data-stamp="${Number(t)}">恢复 ${new Date(t*1000).toLocaleString()}</button>`).join("")}</div></details>` : ""}
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="pill-btn" id="pfCancel">取消</button>
         <button class="pill-btn primary" id="pfSave">保存</button>
       </div>
     `);
+    document.getElementById("pfText").value = existing?.source || "";
+    document.getElementById("pfRules").value = (existing?.overrides || []).join("\n");
+    document.querySelectorAll("[data-stamp]").forEach(b => b.onclick = async () => {
+      if (!confirm("恢复配置原文及优先规则？订阅地址不变。")) return;
+      b.disabled = true;
+      try {
+        await api("/profiles/" + encodeURIComponent(existing.id) + "/restore/" + b.dataset.stamp, {method:"POST"});
+        closeModal();
+        state.profiles = await api("/profiles");
+        render();
+        toast("已恢复，自动更新已暂停");
+      } catch(e) { toast(e.message,true); }
+      finally { b.disabled = false; }
+    });
     document.getElementById("pfCancel").onclick = closeModal;
     document.getElementById("pfSave").onclick = async () => {
       const body = {
         name: document.getElementById("pfName").value.trim(),
         url: document.getElementById("pfUrl").value.trim(),
-        text: document.getElementById("pfText").value.trim() || null,
+        text: document.getElementById("pfText").value || null,
+        interval: Number(document.getElementById("pfHours").value),
+        overrides: document.getElementById("pfRules").value.split("\n").map(r => r.trim()).filter(Boolean),
       };
+      if (!document.getElementById("pfHours").reportValidity()) return;
+      if (existing && body.url !== existing.url && body.url) {
+        if (body.text !== existing.source) return toast("请分开修改订阅地址和 YAML", true);
+        body.text = null;
+      }
       const save = document.getElementById("pfSave");
       save.disabled = true;
       try {
@@ -116,7 +143,7 @@
                   ${p.active ? '<span class="proxy-check" style="position:static">✓</span>' : ""}
                 </div>
               </div>
-              <div class="card-sub">${quotaText} · ${p.counts?.groups || 0} 组 / ${p.counts?.proxies || 0} 节点 / ${p.counts?.rules || 0} 规则</div>
+              <div class="card-sub">${p.failed ? "上次自动更新失败 · " : ""}${p.remote && p.interval ? "每 " + p.interval + " 小时 · " : ""}${quotaText} · ${p.counts?.groups || 0} 组 / ${p.counts?.proxies || 0} 节点 / ${p.counts?.rules || 0} 规则</div>
             </div>
             <div class="profile-actions">
               ${p.remote ? `<button class="pill-btn" data-act="refresh" data-id="${esc(p.id)}">更新</button>` : ""}
@@ -172,7 +199,7 @@
           } else if (act === "edit") {
             const full = await api(`/profiles/${encodeURIComponent(id)}`);
             openProfileModal(full);
-            if (!full.remote) document.getElementById("pfText").value = full.source;
+
           } else if (act === "del") {
             await api(`/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
             state.profiles = await api("/profiles");

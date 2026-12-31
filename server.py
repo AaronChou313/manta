@@ -36,9 +36,13 @@ DELAY_SEM = asyncio.Semaphore(5)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     telemetry.start()
+    task = None if portable.controller else asyncio.create_task(profiles.scheduled(LOCK))
     try:
         yield
     finally:
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         await telemetry.stop()
 
 
@@ -96,12 +100,16 @@ class ProfileCreate(BaseModel):
     name: str = Field(default="", max_length=120)
     url: str | None = Field(default=None, max_length=4096)
     text: str | None = Field(default=None, max_length=3_000_000)
+    interval: int | None = Field(default=None, ge=0, le=720)
+    overrides: list[str] | None = Field(default=None, max_length=1024)
 
 
 class ProfileUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     url: str | None = Field(default=None, max_length=4096)
     text: str | None = Field(default=None, max_length=3_000_000)
+    interval: int | None = Field(default=None, ge=0, le=720)
+    overrides: list[str] | None = Field(default=None, max_length=1024)
 
 
 async def _fetch_proxies_and_groups() -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
@@ -189,6 +197,7 @@ async def overview():
         "running": running,
         "external": bool(portable.controller),
         "settings_supported": bool(st.get("settings_supported")),
+        "controls": [k for k in ("proxy", "tun", "lan") if st.get(k + "_control", st.get("settings_supported"))],
         "engine_ready": bool(st.get("ready")),
         "version": version.get("version", ""),
         "pid": st.get("pid"),
@@ -444,7 +453,7 @@ async def api_download_profile(pid: str):
         raise HTTPException(404, "配置不存在")
     filename = f"{row.get('name') or pid}.yaml"
     return Response(
-        content=row.get("source", ""),
+        content=profiles.effective(row["source"], row.get("overrides")),
         media_type="text/yaml; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{quote(filename)}"'},
     )
@@ -453,13 +462,19 @@ async def api_download_profile(pid: str):
 @app.post("/api/profiles")
 async def api_create_profile(body: ProfileCreate):
     async with LOCK:
-        return await profiles.create_profile(body.name, body.url, body.text)
+        return await profiles.create_profile(body.name, body.url, body.text, body.interval, body.overrides)
 
 
 @app.put("/api/profiles/{pid}")
 async def api_update_profile(pid: str, body: ProfileUpdate):
     async with LOCK:
-        return await profiles.update_profile(pid, body.name, body.url, body.text)
+        return await profiles.update_profile(pid, body.name, body.url, body.text, body.interval, body.overrides)
+
+
+@app.post("/api/profiles/{pid}/restore/{stamp}")
+async def restore_profile(pid: str, stamp: float):
+    async with LOCK:
+        return await profiles.restore(pid, stamp)
 
 
 @app.post("/api/profiles/{pid}/activate")

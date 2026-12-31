@@ -18,3 +18,4 @@ private/
 build/
 dist/
 *.egg-info/
+manta-*.spec

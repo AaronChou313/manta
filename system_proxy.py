@@ -69,3 +69,76 @@ def toggle(state, enabled, port):
         state.setdefault('proxy_backup', dict(name=name, settings=original))
     else:
         state.pop('proxy_backup',None)
+
+
+def desktop_toggle(state, enabled, port):
+    """User-session proxy settings, restoring only values we still own."""
+    import sys
+    saved = state.get('proxy_backup')
+    if not enabled and not saved:
+        return
+    if sys.platform == 'darwin':
+        return toggle(state, enabled, port)
+    if sys.platform == 'win32':
+        import ctypes
+        import winreg
+        key = r'Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+        target = {'ProxyServer': f'127.0.0.1:{port}', 'ProxyEnable': 1}
+
+        def read_values():
+            result = {}
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as reg:
+                for field in target:
+                    try:
+                        result[field] = winreg.QueryValueEx(reg, field)[0]
+                    except FileNotFoundError:
+                        result[field] = None
+            return result
+
+        def set_values(values):
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as reg:
+                for field, value in values.items():
+                    if value is None:
+                        try:
+                            winreg.DeleteValue(reg, field)
+                        except FileNotFoundError:
+                            pass
+                    else:
+                        kind = winreg.REG_DWORD if field == 'ProxyEnable' else winreg.REG_SZ
+                        winreg.SetValueEx(reg, field, 0, kind, value)
+            for option in (39, 37):
+                ctypes.windll.wininet.InternetSetOptionW(0, option, 0, 0)
+    elif sys.platform == 'linux':
+        target = {}
+        for scheme in ('http', 'https', 'socks'):
+            target[scheme + ':host'] = "'127.0.0.1'"
+            target[scheme + ':port'] = str(port)
+        target[':mode'] = "'manual'"
+
+        def setting(field):
+            scheme, name = field.split(':')
+            return 'org.gnome.system.proxy' + ('.' + scheme if scheme else ''), name
+
+        def read_values():
+            return {k: run('gsettings', 'get', *setting(k)).strip() for k in target}
+
+        def set_values(values):
+            for k, v in values.items():
+                run('gsettings', 'set', *setting(k), v)
+    else:
+        raise ValueError('此平台不支持桌面代理')
+    original = read_values()
+    if saved and original != saved['target']:
+        raise ValueError('系统代理已由其他程序修改，已保留现状')
+    desired = target if enabled else saved['settings']
+    try:
+        set_values(desired)
+        if read_values() != desired:
+            raise ValueError('系统代理未生效')
+    except Exception:
+        set_values(original)
+        raise
+    if enabled:
+        state.setdefault('proxy_backup', dict(settings=original, target=target))
+    else:
+        state.pop('proxy_backup', None)
