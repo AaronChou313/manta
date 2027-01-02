@@ -240,7 +240,26 @@ class AuthAndLanTests(unittest.TestCase):
             self.assertEqual(mgr.authenticate("admin", "secret123", "192.168.50.38")[0], 503)
 
             cred = auth.set_credentials(root, "admin", "secret123")
-            self.assertEqual(cred.stat().st_mode & 0o077, 0)
+            if sys.platform == "win32":
+                # Windows stat synthesizes Unix permission bits. Inspect the DACL.
+                import os
+                script = """
+                $ErrorActionPreference = 'Stop'
+                $acl = Get-Acl -LiteralPath $env:MANTA_TEST_FILE
+                $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+                if (!$rules.Count) { exit 1 }
+                foreach ($rule in $rules) {
+                    if ($rule.AccessControlType -eq 'Allow' -and
+                        $rule.IdentityReference.Value -in 'S-1-1-0','S-1-5-11','S-1-5-32-545' -and
+                        ($rule.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData)) {
+                        exit 1
+                    }
+                }
+                """
+                subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                               env=dict(os.environ, MANTA_TEST_FILE=str(cred)), check=True)
+            else:
+                self.assertEqual(cred.stat().st_mode & 0o077, 0)
             self.assertTrue(mgr.configured())
             self.assertNotIn("secret123", cred.read_text(encoding="utf-8"))
 
