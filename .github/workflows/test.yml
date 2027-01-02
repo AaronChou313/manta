@@ -21,4 +21,4 @@ jobs:
       - run: python .github/core.py
       - run: mihomo -v
       - run: mihomo-web --help
-      - run: python -m unittest -v test_mihomo test_portable
+      - run: python -m unittest discover -v
