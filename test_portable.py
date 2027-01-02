@@ -245,7 +245,7 @@ class AuthAndLanTests(unittest.TestCase):
                 import os
                 script = """
                 $ErrorActionPreference = 'Stop'
-                $acl = Get-Acl -LiteralPath $env:MANTA_TEST_FILE
+                $acl = [System.IO.File]::GetAccessControl($env:MANTA_TEST_FILE)
                 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
                 if (!$rules.Count) { exit 1 }
                 foreach ($rule in $rules) {
