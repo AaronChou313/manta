@@ -8,6 +8,9 @@
       <h2 style="font-size:18px;margin-bottom:16px">${existing ? "编辑配置" : "导入订阅 / 配置"}</h2>
       <div class="form-field"><label>名称</label><input id="pfName" value="${esc(existing?.name || "")}" placeholder="例如：My subscription" /></div>
       <div class="form-field"><label>订阅地址（可选）</label><input type="password" autocomplete="off" id="pfUrl" value="${esc(existing?.url || "")}" placeholder="https://example.org/profile.yaml" /></div>
+      <div class="form-field"><label>age X25519 私钥 · 可选</label><input id="pfAge" type="password" autocomplete="off" placeholder="${existing?.encrypted ? "已保存，留空保留" : "仅用于 age 订阅，保存在本机"}"></div>
+      <button class="pill-btn" id="visualEdit">可视化编辑 · 节点 / 代理组 / 规则</button>
+      <section id="visualPanel" hidden></section>
       <div class="form-field"><label>完整 YAML · 更新订阅会替换原文</label><textarea id="pfText" rows="10" spellcheck="false" placeholder="粘贴标准 Clash / Mihomo YAML…"></textarea></div>
       <div class="form-field"><label>优先规则 · 每行一条，订阅更新后保留</label>
         <textarea id="pfRules" rows="3" placeholder="DOMAIN,example.org,DIRECT"></textarea></div>
@@ -23,6 +26,7 @@
         <button class="pill-btn primary" id="pfSave">保存</button>
       </div>
     `);
+    document.getElementById("visualEdit").onclick = () => window.MantaTools.editor().catch(e=>toast(e.message,true));
     const urlField = document.getElementById("pfUrl");
     const auto = document.getElementById("pfAuto");
     const minutes = document.getElementById("pfMinutes");
@@ -34,6 +38,7 @@
     syncSchedule();
     document.getElementById("pfText").value = existing?.source || "";
     document.getElementById("pfRules").value = (existing?.overrides || []).join("\n");
+    window.MantaTools.templates(document.getElementById("pfRules"));
     document.querySelectorAll("[data-stamp]").forEach(b => b.onclick = async () => {
       if (!confirm("恢复配置原文及优先规则？订阅地址不变。")) return;
       b.disabled = true;
@@ -49,14 +54,16 @@
     document.getElementById("pfCancel").onclick = closeModal;
     document.getElementById("pfSave").onclick = async () => {
       const body = {
+        age_key: document.getElementById("pfAge").value.trim() || null,
         name: document.getElementById("pfName").value.trim(),
         url: document.getElementById("pfUrl").value.trim(),
         text: document.getElementById("pfText").value || null,
         interval: minutes.disabled ? 0 : Number(minutes.value) / 60,
         overrides: document.getElementById("pfRules").value.split("\n").map(r => r.trim()).filter(Boolean),
       };
+      if (!document.getElementById("visualPanel").hidden) return toast("请先写回 YAML，或关闭可视化编辑",true);
       if (!minutes.reportValidity()) return;
-      if (existing && body.url !== existing.url && body.url) {
+      if (existing && (body.url !== existing.url || body.age_key) && body.url) {
         if (body.text !== existing.source) return toast("请分开修改订阅地址和 YAML", true);
         body.text = null;
       }
@@ -82,12 +89,18 @@
     openModal(`<h2>添加配置</h2><div class="pf-import">
       <button data-type="link">链接<small>订阅 URL</small></button>
       <button data-type="file">文件<small>YAML / YML</small></button>
+      <button data-type="camera">摄像头<small>扫描订阅二维码</small></button>
       <button data-type="qr">二维码<small>本地识别图片</small></button>
       <button data-type="text">自定义<small>粘贴或编写 YAML</small></button>
     </div><button class="pill-btn" id="cancelAdd">取消</button>`);
     document.getElementById("cancelAdd").onclick = closeModal;
     document.querySelectorAll(".pf-import button").forEach(b => b.onclick = () => {
       const type = b.dataset.type;
+      if (type === "camera") return window.MantaTools.camera(u=>{
+        openProfileModal();
+        const field=document.getElementById("pfUrl");field.value=u.href;field.oninput();
+        document.getElementById("pfName").value=u.hostname;
+      }).catch(e=>toast(e.message,true));
       if (type === "text" || type === "link") {
         openProfileModal();
         document.getElementById(type === "text" ? "pfText" : "pfUrl").focus();
@@ -193,6 +206,10 @@
           <button class="icon-btn primary" style="background:var(--accent);color:white" id="btnAddProfile" title="添加配置">＋</button>
         </div>
       </div>
+      <div class="profile-actions" style="margin-bottom:16px">
+        <button class="pill-btn" id="pfGlobal">全局覆写 · ${data.global_rules?.length||0}</button>
+        <button class="pill-btn" id="pfArchive">备份与 WebDAV</button>
+      </div>
       <div class="profile-grid">
       ${items.map(p => {
         const u = p.usage || {};
@@ -210,7 +227,7 @@
           ${p.system ? "" : `<div popover class="pf-menu">
             <button data-act="edit" data-id="${p.id}">编辑</button>
             <button data-act="extend" data-id="${p.id}">扩展规则</button>
-            ${p.remote ? `<button data-act="refresh" data-id="${p.id}">同步</button>` : ""}
+            ${p.remote ? `<button data-act="refresh" data-id="${p.id}">同步并预览</button>` : ""}
             ${!p.active ? `<button data-act="compare" data-id="${p.id}">对比规则</button>` : ""}
             <button data-act="copy" data-id="${p.id}">复制为本地配置</button>
             <a href="/api/profiles/${p.id}/download" download>导出 YAML</a>
@@ -220,6 +237,8 @@
       }).join("") || '<p class="card-sub">还没有配置，点击右上角 ＋ 导入。</p>'}</div>
       <div id="systemPanel"></div>`;
     if (data.managed) renderProfiles(root.querySelector("#systemPanel"), {external:true,managed:data.managed,providers:[]});
+    document.getElementById("pfGlobal").onclick=window.MantaTools.globalRules;
+    document.getElementById("pfArchive").onclick=window.MantaTools.backup;
     const selector = root.querySelector(".pf-sort");
     selector.value = sort;
     selector.onchange = () => { localStorage.setItem("manta-sort", selector.value); render(); };
@@ -279,11 +298,7 @@
               <button class="pill-btn" id="diffClose">关闭</button>`);
             document.getElementById("diffClose").onclick = closeModal;
           } else if (act === "refresh") {
-            toast("正在刷新订阅…");
-            await api(`/profiles/${encodeURIComponent(id)}/refresh`, { method: "POST" });
-            state.profiles = await api("/profiles");
-            render();
-            toast("订阅已刷新");
+            await window.MantaTools.preview(id);
           } else if (["edit","extend","copy"].includes(act)) {
             const full = await api(`/profiles/${encodeURIComponent(id)}`);
             if (act === "copy") {

@@ -406,3 +406,12 @@ button { cursor: pointer; border: none; background: transparent; }
 }
 .auth-submit:hover { background: var(--accent-hover); }
 .auth-submit:disabled { opacity: 0.6; cursor: wait; }
+#visualPanel { padding:14px; margin:12px 0; background:var(--surface-2); border-radius:16px; }
+#visualRows { max-height:44vh; overflow:auto; margin:12px 0; }
+#visualRows details { border-bottom:1px solid var(--border); padding:6px; }
+#visualRows summary { cursor:pointer; overflow-wrap:anywhere; }
+#visualRows label { display:grid; grid-template-columns:32% 1fr; gap:6px; align-items:center; color:var(--text-dim); margin:6px 0; }
+#visualRows input { width:100%; min-width:0; background:var(--card); color:var(--text); border:1px solid var(--border-strong); padding:9px; border-radius:9px; }
+.changes { white-space:pre-wrap; overflow-wrap:anywhere; max-height:54vh; overflow:auto; }
+.changes .add { color:var(--good); }
+.changes .remove { color:var(--bad); }

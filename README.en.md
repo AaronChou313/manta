@@ -35,3 +35,9 @@ Use a clean Python 3.12 virtual environment. Run `python -m pip install . pyinst
 Use + to import a URL, QR image, local YAML or custom text. QR decoding runs locally using jsQR 1.4.0 (Apache-2.0). Select a card to switch. Right-click or use the overflow menu to edit, compare rules, copy to a local profile or export. Protect exported credentials.
 
 For attached cores, MANTA_LIBRARY=1 explicitly enables profile switching with MANTA_CONFIG and MANTA_BINARY. The original .system snapshot retains host networking. Only outbound definitions and rules change. MANTA_KEEP_DIRECT=1 retains leading direct rules. An optional MANTA_AFTER_LOAD JSON argument array runs after reload and rollback. Coordinate any external writer with config.lock and skip updates while x-manta-selection is present. Switch back to the system card before disabling library management.
+
+## 0.4 profile workspace
+
+Edit nodes, dialer-proxy chains, groups and rules visually. Writing back reformats YAML and removes comments. Save reusable rule templates or prepend library-wide rules before profile overrides. Manual single-profile updates preview a five-minute snapshot. Scheduled and batch refreshes remain automatic. Camera capture needs a secure browser context.
+
+Encrypted feeds accept native age X25519 identities. Decrypted profiles and identities stay in the private state directory. Passphrase-encrypted library backups include profile history, templates and rules, excluding host configuration and login settings. HTTPS WebDAV push and merge are manual. Restored entries have scheduling paused. Use HTTPS or SSH forwarding for credentials.

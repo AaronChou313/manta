@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import pyrage
 import httpx
 import yaml
 from fastapi import HTTPException
@@ -76,7 +77,22 @@ def parse_userinfo(header: str | None) -> dict[str, Any]:
     return out
 
 
-async def download_subscription(url: str) -> tuple[str, dict[str, Any]]:
+def decode_subscription(resp, key):
+    raw = resp.content
+    if len(raw) > MAX_SIZE * 2:
+        raise HTTPException(413, "订阅过大")
+    if raw.startswith((b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----")):
+        try:
+            identity = pyrage.x25519.Identity.from_str(key.strip())
+            return pyrage.decrypt(raw, [identity]).decode("utf-8")
+        except Exception:
+            raise HTTPException(422, "age 解密失败，请检查 X25519 私钥") from None
+    if key:
+        raise HTTPException(422, "已指定 age 私钥，拒绝未加密的响应")
+    return resp.text
+
+
+async def download_subscription(url: str, key="") -> tuple[str, dict[str, Any]]:
     parsed = urlsplit(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(422, "请输入有效的 HTTP(S) 订阅链接")
@@ -86,7 +102,7 @@ async def download_subscription(url: str) -> tuple[str, dict[str, Any]]:
         async with httpx.AsyncClient(trust_env=False, timeout=25.0, follow_redirects=True) as client:
             resp = await client.get(url.strip(), headers=headers)
         resp.raise_for_status()
-        text = resp.text
+        text = decode_subscription(resp, key)
         if len(text.encode("utf-8")) > MAX_SIZE:
             raise HTTPException(413, "配置文件体积过大")
         return text, parse_userinfo(resp.headers.get("subscription-userinfo"))
@@ -103,7 +119,7 @@ async def download_subscription(url: str) -> tuple[str, dict[str, Any]]:
                 resp.raise_for_status()
                 if len(resp.content) > MAX_SIZE:
                     raise HTTPException(413, "配置文件体积过大")
-                return resp.text, parse_userinfo(resp.headers.get("subscription-userinfo"))
+                return decode_subscription(resp, key), parse_userinfo(resp.headers.get("subscription-userinfo"))
             except httpx.HTTPError:
                 pass
         raise HTTPException(502, "订阅下载失败，请检查地址和网络") from None
@@ -138,6 +154,7 @@ def summarize_profile(pid: str, row: dict[str, Any], active_id: str | None) -> d
         "active": pid == active_id,
         "updated": row.get("updated") or 0,
         "usage": usage,
+        "encrypted": bool(row.get("age_key")),
         "size": len(row.get("source", "").encode()),
         "counts": counts,
         "interval": row.get("interval", 0),
@@ -154,7 +171,7 @@ def list_profiles() -> dict[str, Any]:
     items.sort(key=lambda x: (not x["active"], -(x["updated"] or 0)))
     for item in items:
         item.pop("url", None)
-    return {"active": active, "items": items}
+    return {"active": active, "items": items, "global_rules": data.get("global_rules", []), "sets": data.get("rule_sets", {})}
 
 
 async def validate_and_apply(text: str, apply_now: bool, pid="preview") -> dict[str, Any]:
@@ -168,7 +185,10 @@ async def validate_and_apply(text: str, apply_now: bool, pid="preview") -> dict[
     return parsed
 
 
-def effective(source, overrides):
+def effective(source, overrides, global_rules=None):
+    if global_rules is None:
+        global_rules = load_library().get("global_rules", [])
+    overrides = global_rules + (overrides or [])
     if not overrides:
         return source
     doc = parse_yaml_config(source)
@@ -228,11 +248,11 @@ async def scheduled(lock):
                         continue
 
 
-async def create_profile(name: str, url: str | None, text: str | None, interval=None, overrides=None) -> dict[str, Any]:
+async def create_profile(name: str, url: str | None, text: str | None, interval=None, overrides=None, age_key=None) -> dict[str, Any]:
     usage: dict[str, Any] = {}
     clean_url = (url or "").strip() or None
     if clean_url and not text:
-        source, usage = await download_subscription(clean_url)
+        source, usage = await download_subscription(clean_url, age_key)
     elif text:
         source = text
     else:
@@ -245,7 +265,7 @@ async def create_profile(name: str, url: str | None, text: str | None, interval=
         "name": label,
         "interval": (interval or 0) if clean_url else 0, "overrides": overrides or [],
         "source": source,
-        "url": clean_url,
+        "url": clean_url, "age_key": age_key or "",
         "usage": usage,
         "updated": time.time(),
     }
@@ -253,23 +273,25 @@ async def create_profile(name: str, url: str | None, text: str | None, interval=
     return summarize_profile(pid, data["items"][pid], data.get("active"))
 
 
-async def update_profile(pid: str, name: str | None, url: str | None, text: str | None, interval=None, overrides=None) -> dict[str, Any]:
+async def update_profile(pid: str, name: str | None, url: str | None, text: str | None, interval=None, overrides=None, age_key=None) -> dict[str, Any]:
     data = load_library()
     row = data["items"].get(pid)
     if not row:
         raise HTTPException(404, "配置不存在")
     new_url = row.get("url") if url is None else (url.strip() or None)
+    key = row.get("age_key", "") if age_key is None else age_key
     new_source = row["source"]
     usage = row.get("usage") or {}
     if text is not None and text.strip():
         new_source = text
-    elif new_url and new_url != row.get("url"):
-        new_source, usage = await download_subscription(new_url)
+    elif new_url and (new_url != row.get("url") or key != row.get("age_key", "")):
+        new_source, usage = await download_subscription(new_url, key)
     await replace_source(data, pid, new_source, row.get("overrides", []) if overrides is None else overrides)
     if interval is not None:
         row["interval"] = interval if new_url else 0
     if name is not None and name.strip():
         row["name"] = name.strip()
+    row["age_key"] = key if new_url else ""
     row["url"] = new_url
     row["source"] = new_source
     row["usage"] = usage
@@ -318,7 +340,7 @@ async def refresh_profile(pid: str) -> dict[str, Any]:
         raise HTTPException(404, "配置不存在")
     if not row.get("url"):
         raise HTTPException(400, "此配置没有远程订阅地址")
-    new_source, usage = await download_subscription(row["url"])
+    new_source, usage = await download_subscription(row["url"], row.get("age_key", ""))
     changed = await replace_source(data, pid, new_source, row.get("overrides", []))
     row["failed"] = False
     row["usage"] = usage

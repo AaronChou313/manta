@@ -17,10 +17,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 if __package__:
-    from . import attached, auth as auth_mod, broker, portable, profiles, system_proxy
+    from . import workspace, attached, auth as auth_mod, broker, portable, profiles, system_proxy
     from .telemetry import Telemetry
 else:
-    import attached, auth as auth_mod, broker, portable, profiles, system_proxy
+    import workspace, attached, auth as auth_mod, broker, portable, profiles, system_proxy
     from telemetry import Telemetry
 
 PORT = int(os.getenv("MIHOMO_WEB_PORT", "9787"))
@@ -158,6 +158,7 @@ class ProfileCreate(BaseModel):
     url: str | None = Field(default=None, max_length=4096)
     text: str | None = Field(default=None, max_length=3_000_000)
     interval: float | None = Field(default=None, ge=0, le=720)
+    age_key: str | None = Field(default=None, max_length=256)
     overrides: list[str] | None = Field(default=None, max_length=1024)
 
 
@@ -166,6 +167,7 @@ class ProfileUpdate(BaseModel):
     url: str | None = Field(default=None, max_length=4096)
     text: str | None = Field(default=None, max_length=3_000_000)
     interval: float | None = Field(default=None, ge=0, le=720)
+    age_key: str | None = Field(default=None, max_length=256)
     overrides: list[str] | None = Field(default=None, max_length=1024)
 
 
@@ -484,6 +486,12 @@ async def manage_attached(body: AttachedAction):
             raise HTTPException(409, "操作失败，请检查版本、订阅或 YAML 并刷新页面") from None
 
 
+@app.post("/api/profiles-tools/{action}")
+async def profile_tools(action: str, body: dict):
+    async with LOCK:
+        return await workspace.handle(action, body)
+
+
 @app.get("/api/profiles")
 async def api_list_profiles():
     if profiles.external_library():
@@ -531,13 +539,13 @@ async def api_download_profile(pid: str):
 @app.post("/api/profiles")
 async def api_create_profile(body: ProfileCreate):
     async with LOCK:
-        return await profiles.create_profile(body.name, body.url, body.text, body.interval, body.overrides)
+        return await profiles.create_profile(body.name, body.url, body.text, body.interval, body.overrides, body.age_key)
 
 
 @app.put("/api/profiles/{pid}")
 async def api_update_profile(pid: str, body: ProfileUpdate):
     async with LOCK:
-        return await profiles.update_profile(pid, body.name, body.url, body.text, body.interval, body.overrides)
+        return await profiles.update_profile(pid, body.name, body.url, body.text, body.interval, body.overrides, body.age_key)
 
 
 @app.post("/api/profiles/{pid}/restore/{stamp}")
